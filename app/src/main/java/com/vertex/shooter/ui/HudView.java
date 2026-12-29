@@ -3,6 +3,8 @@ package com.vertex.shooter.ui;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -35,7 +37,8 @@ public final class HudView extends View {
     private final HudLayout layout = new HudLayout();
     private final TouchController touch;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private float topInset, bottomInset;
+    private float leftInset, topInset, rightInset, bottomInset;
+    private final float[] rect = new float[4];
     /** Un botón de menú solo responde si el dedo bajó estando ya en el menú. */
     private boolean menuPress;
 
@@ -92,15 +95,28 @@ public final class HudView extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-        layout.resize(w, h, topInset, bottomInset);
+        layout.resize(w, h, leftInset, topInset, rightInset, bottomInset);
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        leftInset = insets.getSystemWindowInsetLeft();
         topInset = insets.getSystemWindowInsetTop();
+        rightInset = insets.getSystemWindowInsetRight();
         bottomInset = insets.getSystemWindowInsetBottom();
-        if (getWidth() > 0) layout.resize(getWidth(), getHeight(), topInset, bottomInset);
+        // En horizontal la muesca queda a un lado.
+        if (Build.VERSION.SDK_INT >= 28) {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout != null) {
+                leftInset = Math.max(leftInset, cutout.getSafeInsetLeft());
+                rightInset = Math.max(rightInset, cutout.getSafeInsetRight());
+            }
+        }
+        if (getWidth() > 0) {
+            layout.resize(getWidth(), getHeight(), leftInset, topInset, rightInset, bottomInset);
+            invalidate();
+        }
         return insets;
     }
 
@@ -147,13 +163,11 @@ public final class HudView extends View {
         return true;
     }
 
-    private float rowTop(int row) { return layout.height * 0.34f + row * layout.unit * 17; }
-
     private void menuTap(GameState state, float x, float y) {
-        if (x < layout.width * 0.1f || x > layout.width * 0.9f) return;
         int row = -1;
         for (int i = 0; i < ROWS; i++) {
-            if (y >= rowTop(i) && y <= rowTop(i) + layout.unit * 13) row = i;
+            layout.menuButton(i, rect);
+            if (x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]) row = i;
         }
         if (row < 0) return;
         final int chosen = row;
@@ -225,18 +239,18 @@ public final class HudView extends View {
         c.drawLine(cx, cy + gap, cx, cy + gap + len, paint);
 
         // Salud del jugador, enemigo y puntos
-        float top = layout.top + u * 4;
-        bar(c, u * 4, top, u * 36, s.health / 100f, 0xFF35D07F);
-        text(c, "SALUD " + s.health, u * 4, top + u * 9, u * 4, Paint.Align.LEFT, 0xFFFFFFFF);
-        bar(c, cx - u * 14, top + u * 14, u * 28, s.enemyMax > 0 ? s.enemyHealth / (float) s.enemyMax : 0, 0xFFFF4D4D);
-        text(c, "ENEMIGO", cx, top + u * 22, u * 3.4f, Paint.Align.CENTER, 0xFFFFB0B0);
-        text(c, "PUNTOS " + s.score, cx + u * 14, top + u * 4, u * 4, Paint.Align.CENTER, 0xFFFFFFFF);
+        float top = layout.top + u * 4, side = layout.left + u * 4;
+        bar(c, side, top, u * 36, s.health / 100f, 0xFF35D07F);
+        text(c, "SALUD " + s.health, side, top + u * 9, u * 4, Paint.Align.LEFT, 0xFFFFFFFF);
+        bar(c, cx - u * 20, top, u * 40, s.enemyMax > 0 ? s.enemyHealth / (float) s.enemyMax : 0, 0xFFFF4D4D);
+        text(c, "ENEMIGO", cx, top + u * 8, u * 3.4f, Paint.Align.CENTER, 0xFFFFB0B0);
+        text(c, "PUNTOS " + s.score, layout.right - u * 19, top + u * 6.5f, u * 4, Paint.Align.RIGHT, 0xFFFFFFFF);
         button(c, layout.pause, "II", false);
 
         // Munición
         String ammo = s.reloading ? "RECARGANDO…" : s.ammo + " / " + s.reserve;
-        text(c, s.weapon, cx, cy + u * 24, u * 4, Paint.Align.CENTER, 0xFFB8C4D8);
-        text(c, ammo, cx, cy + u * 31, u * 6, Paint.Align.CENTER, 0xFFFFFFFF);
+        text(c, s.weapon, cx, layout.height - u * 13, u * 4, Paint.Align.CENTER, 0xFFB8C4D8);
+        text(c, ammo, cx, layout.height - u * 5, u * 6, Paint.Align.CENTER, 0xFFFFFFFF);
 
         // Joystick
         paint.setColor(0x33FFFFFF);
@@ -262,8 +276,8 @@ public final class HudView extends View {
             int accuracy = s.shots > 0 ? 100 * s.hits / s.shots : 0;
             sub = String.format(Locale.ROOT, "Puntos %d · Precisión %d%% · %.0f s", s.score, accuracy, s.time);
         }
-        text(c, title, cx, layout.height * 0.20f, u * 13, Paint.Align.CENTER, 0xFF5CE1FF);
-        text(c, sub, cx, layout.height * 0.26f, u * 4.2f, Paint.Align.CENTER, 0xFFB8C4D8);
+        text(c, title, cx, layout.height * 0.20f, u * 11, Paint.Align.CENTER, 0xFF5CE1FF);
+        text(c, sub, cx, layout.height * 0.29f, u * 4.2f, Paint.Align.CENTER, 0xFFB8C4D8);
 
         for (int i = 0; i < ROWS; i++) labels[i] = null;
         if (s.state == GameState.WON || s.state == GameState.LOST) {
@@ -279,15 +293,16 @@ public final class HudView extends View {
         }
         for (int i = 0; i < ROWS; i++) {
             if (labels[i] == null) continue;
-            float y = rowTop(i);
+            layout.menuButton(i, rect);
+            float y = rect[1];
             paint.setColor(i == 0 ? 0xFF1E88E5 : 0xFF202B40);
-            c.drawRoundRect(layout.width * 0.1f, y, layout.width * 0.9f, y + u * 13, u * 3, u * 3, paint);
-            text(c, labels[i], cx, y + u * 8.3f, u * 5, Paint.Align.CENTER, 0xFFFFFFFF);
+            c.drawRoundRect(rect[0], y, rect[2], rect[3], u * 3, u * 3, paint);
+            text(c, labels[i], (rect[0] + rect[2]) / 2, y + u * 8.3f, u * 5, Paint.Align.CENTER, 0xFFFFFFFF);
         }
     }
 
     private void drawMonitor(Canvas c) {
-        float u = layout.unit, x = u * 3, y = layout.top + u * 30, step = u * 3.3f;
+        float u = layout.unit, x = layout.left + u * 3, y = layout.top + u * 30, step = u * 3.3f;
         paint.setColor(0x90000000);
         c.drawRect(x - u, y - step, x + u * 36, y + step * 6.4f, paint);
         line(c, String.format(Locale.ROOT, "FPS %.0f  media %.0f", s.fps, s.avg), x, y);

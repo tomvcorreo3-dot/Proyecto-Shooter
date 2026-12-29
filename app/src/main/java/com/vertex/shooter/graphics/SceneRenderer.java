@@ -16,7 +16,7 @@ public final class SceneRenderer {
     private final CubeBatch batch = new CubeBatch();
     private final Frustum frustum = new Frustum();
     private final float[] proj = new float[16], view = new float[16], viewProj = new float[16];
-    private float aspect = 9f / 16f;
+    private float aspect = 16f / 9f;
 
     public int visibleObjects, drawCalls;
 
@@ -39,8 +39,8 @@ public final class SceneRenderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
         batch.use();
 
-        // En vertical el campo visual vertical es amplio; al apuntar se cierra.
-        float fov = game.aiming ? 55f : 85f;
+        // En horizontal basta un campo vertical moderado; al apuntar se cierra.
+        float fov = game.aiming ? 40f : 60f;
         Matrix.perspectiveM(proj, 0, fov, aspect, 0.05f, 80f);
         Matrix.setIdentityM(view, 0);
         Matrix.rotateM(view, 0, (float) Math.toDegrees(-p.pitch), 1, 0, 0);
@@ -133,7 +133,7 @@ public final class SceneRenderer {
         GLES30.glUniform1f(batch.uFog, 0);
 
         boolean rifle = game.arsenal.index() == 0;
-        float x = game.aiming ? 0f : 0.14f;
+        float x = game.aiming ? 0f : 0.24f;
         float y = game.aiming ? -0.13f : -0.22f;
         float z = -0.55f + game.recoil * 0.04f;
         float tilt = game.recoil * 0.06f;

@@ -1,4 +1,4 @@
-# Vértice: shooter 3D vertical para Android (primera entrega, v0.1)
+# Vértice: shooter 3D horizontal para Android (v0.2)
 
 Java + OpenGL ES 3.0, sin librerías externas ni editor visual. Mínimo Android 8.0 (API 26).
 

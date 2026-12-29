@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import com.vertex.shooter.systems.Game;
 import com.vertex.shooter.ui.HudView;
 
-/** Punto de entrada. La orientación vertical se fija en el manifiesto. */
+/** Punto de entrada. La orientación horizontal se fija en el manifiesto. */
 public final class GameActivity extends Activity {
     private GameSurface surface;
     private HudView hud;

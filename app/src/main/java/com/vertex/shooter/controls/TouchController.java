@@ -32,7 +32,7 @@ public final class TouchController {
         else if (layout.jump.contains(x, y)) input.pressJump();
         else if (layout.reload.contains(x, y)) input.pressReload();
         else if (layout.swap.contains(x, y)) input.pressSwap();
-        else if (x < layout.width * 0.45f && y > layout.height * 0.5f && !has(Role.STICK)) {
+        else if (x < layout.width * 0.45f && y > layout.height * 0.35f && !has(Role.STICK)) {
             roles[id] = Role.STICK;
             stick(x, y);
         } else if (x >= layout.width * 0.45f) roles[id] = Role.LOOK;
@@ -44,7 +44,7 @@ public final class TouchController {
         if (roles[id] == Role.STICK) stick(x, y);
         else if (roles[id] == Role.LOOK || roles[id] == Role.FIRE) {
             // Se puede arrastrar sobre el botón de disparo para apuntar mientras se dispara.
-            input.addLook((x - lastX[id]) / layout.width, (y - lastY[id]) / layout.width);
+            input.addLook((x - lastX[id]) / layout.height, (y - lastY[id]) / layout.height);
         }
         lastX[id] = x;
         lastY[id] = y;

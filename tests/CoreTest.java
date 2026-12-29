@@ -102,10 +102,10 @@ public final class CoreTest {
         check("eliminar al enemigo da la victoria", g.state == GameState.WON);
 
         HudLayout l = new HudLayout();
-        int[][] screens = {{720, 1280}, {1080, 2400}, {1440, 3200}};
+        int[][] screens = {{1280, 720}, {2400, 1080}, {3200, 1440}, {2048, 1536}};
         boolean inside = true;
         for (int[] s : screens) {
-            l.resize(s[0], s[1], 80, 40);
+            l.resize(s[0], s[1], 80, 0, 80, 40);
             HudLayout.Circle[] c = {l.stick, l.fire, l.aim, l.jump, l.reload, l.swap, l.pause};
             for (int i = 0; i < c.length; i++) {
                 inside &= c[i].x - c[i].r >= 0 && c[i].x + c[i].r <= s[0] && c[i].y + c[i].r <= s[1];
@@ -115,6 +115,22 @@ public final class CoreTest {
             }
         }
         check("botones dentro de pantalla y sin solaparse", inside);
+
+        boolean menu = true;
+        float[] a1 = new float[4], a2 = new float[4];
+        for (int[] s : screens) {
+            l.resize(s[0], s[1], 80, 0, 80, 40);
+            for (int i = 0; i < 6; i++) {
+                l.menuButton(i, a1);
+                menu &= a1[0] >= 0 && a1[1] >= 0 && a1[2] <= s[0] && a1[3] <= s[1];
+                for (int j = i + 1; j < 6; j++) {
+                    l.menuButton(j, a2);
+                    menu &= a1[2] <= a2[0] || a2[2] <= a1[0] || a1[3] <= a2[1] || a2[3] <= a1[1];
+                }
+            }
+        }
+        check("menú dentro de la pantalla horizontal", menu);
+        l.resize(2400, 1080, 80, 0, 80, 40);
 
         InputState in = new InputState();
         InputState.Frame f = new InputState.Frame();
