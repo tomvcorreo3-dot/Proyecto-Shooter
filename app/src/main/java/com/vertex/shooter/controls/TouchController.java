@@ -1,0 +1,83 @@
+package com.vertex.shooter.controls;
+
+import com.vertex.shooter.core.InputState;
+
+/** Multitáctil: cada dedo mantiene su función hasta que se levanta. */
+public final class TouchController {
+    private static final int MAX = 10;
+    private enum Role { NONE, STICK, LOOK, FIRE }
+
+    private final Role[] roles = new Role[MAX];
+    private final float[] lastX = new float[MAX], lastY = new float[MAX];
+    private final HudLayout layout;
+    private final InputState input;
+
+    /** Desplazamiento del joystick en [-1, 1], para dibujarlo. */
+    public float knobX, knobY;
+
+    public TouchController(HudLayout layout, InputState input) {
+        this.layout = layout;
+        this.input = input;
+        releaseAll();
+    }
+
+    /** @return true si se pulsó el botón de pausa. */
+    public boolean down(int id, float x, float y) {
+        if (id < 0 || id >= MAX) return false;
+        lastX[id] = x;
+        lastY[id] = y;
+        if (layout.pause.contains(x, y)) return true;
+        if (layout.fire.contains(x, y)) { roles[id] = Role.FIRE; input.setFire(true); }
+        else if (layout.aim.contains(x, y)) input.toggleAim();
+        else if (layout.jump.contains(x, y)) input.pressJump();
+        else if (layout.reload.contains(x, y)) input.pressReload();
+        else if (layout.swap.contains(x, y)) input.pressSwap();
+        else if (x < layout.width * 0.45f && y > layout.height * 0.5f && !has(Role.STICK)) {
+            roles[id] = Role.STICK;
+            stick(x, y);
+        } else if (x >= layout.width * 0.45f) roles[id] = Role.LOOK;
+        return false;
+    }
+
+    public void move(int id, float x, float y) {
+        if (id < 0 || id >= MAX) return;
+        if (roles[id] == Role.STICK) stick(x, y);
+        else if (roles[id] == Role.LOOK || roles[id] == Role.FIRE) {
+            // Se puede arrastrar sobre el botón de disparo para apuntar mientras se dispara.
+            input.addLook((x - lastX[id]) / layout.width, (y - lastY[id]) / layout.width);
+        }
+        lastX[id] = x;
+        lastY[id] = y;
+    }
+
+    public void up(int id) {
+        if (id < 0 || id >= MAX) return;
+        Role role = roles[id];
+        roles[id] = Role.NONE;
+        if (role == Role.STICK) { knobX = knobY = 0; input.setMove(0, 0); }
+        if (role == Role.FIRE && !has(Role.FIRE)) input.setFire(false);
+    }
+
+    public void releaseAll() {
+        for (int i = 0; i < MAX; i++) roles[i] = Role.NONE;
+        knobX = knobY = 0;
+        input.setMove(0, 0);
+        input.setFire(false);
+    }
+
+    private boolean has(Role role) {
+        for (Role r : roles) if (r == role) return true;
+        return false;
+    }
+
+    private void stick(float x, float y) {
+        float dx = (x - layout.stick.x) / layout.stick.r;
+        float dy = (y - layout.stick.y) / layout.stick.r;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len > 1) { dx /= len; dy /= len; len = 1; }
+        knobX = dx;
+        knobY = dy;
+        if (len < 0.12f) input.setMove(0, 0); // zona muerta
+        else input.setMove(dx, dy);
+    }
+}
