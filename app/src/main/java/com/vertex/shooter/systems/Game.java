@@ -1,130 +1,517 @@
 package com.vertex.shooter.systems;
 
-import com.vertex.shooter.ai.EnemyBrain;
+import com.vertex.shooter.ai.BotBrain;
+import com.vertex.shooter.ai.NavGrid;
+import com.vertex.shooter.combat.Soldier;
 import com.vertex.shooter.core.GameConfig;
 import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.core.InputState;
-import com.vertex.shooter.enemies.Enemy;
+import com.vertex.shooter.core.Profile;
+import com.vertex.shooter.core.SoundQueue;
 import com.vertex.shooter.levels.Arena;
 import com.vertex.shooter.player.Player;
 import com.vertex.shooter.weapons.Arsenal;
+import com.vertex.shooter.weapons.Grenade;
+import com.vertex.shooter.weapons.Perk;
 import com.vertex.shooter.weapons.Weapon;
+import com.vertex.shooter.weapons.WeaponType;
 import java.util.Random;
 
-/** Coordina una partida. No depende de Android, así que se puede probar en un PC. */
+/** Coordina una partida 4 contra 4. No depende de Android, así que se puede probar en un PC. */
 public final class Game {
+    public static final float MATCH_TIME = 300f, RESPAWN = 3f;
+    public static final int UAV_STREAK = 3, STRIKE_STREAK = 5, FEED = 3;
+
+    /** Bombardeo pendiente de caer. */
+    public static final class Strike {
+        public boolean active;
+        public float x, z, timer;
+    }
+
     public final GameConfig config = new GameConfig();
+    public final Profile profile = new Profile();
     public final InputState input = new InputState();
+    public final SoundQueue sounds = new SoundQueue();
     public final Arena arena = new Arena();
+    public final NavGrid grid = new NavGrid(arena, 0.45f);
     public final Player player = new Player();
-    public final Enemy enemy = new Enemy();
+    public final Soldier[] soldiers = new Soldier[8];
+    public final BotBrain[] brains = new BotBrain[7];
     public final Arsenal arsenal = new Arsenal();
     public final Particles particles = new Particles();
-    public final EnemyBrain brain;
+    public final Grenade[] grenades = new Grenade[8];
+    public final Strike[] strikes = new Strike[6];
+    public final Zone[] zones = new Zone[3];
+    public final Menu menu = new Menu();
 
     public GameState state = GameState.MENU;
-    public int score, shotsFired, shotsHit;
-    public float muzzleFlash, hitMarker, hurtFlash, recoil, time;
-    public boolean aiming;
+    public GameMode mode = GameMode.TEAM;
+    public final float[] teamScore = new float[2];
+    public float timeLeft, muzzleFlash, hitMarker, hurtFlash, recoil, uavTime, bannerTime, shake;
+    public int streak, grenadeCount, matchXp, winner, shotsFired, shotsHit;
+    public boolean aiming, uavReady, strikeReady, profileDirty;
+    public String banner = "";
+    public final String[] feed = new String[FEED];
+    public final int[] feedTeam = new int[FEED];
+    public final float[] feedTime = new float[FEED];
 
     private final InputState.Frame frame = new InputState.Frame();
-    private final EnemyBrain.Shot enemyShot = new EnemyBrain.Shot();
+    private final BotBrain.Action action = new BotBrain.Action();
     private final Random random;
+    private float speedScale = 1f;
 
     public Game(long seed) {
         random = new Random(seed);
-        brain = new EnemyBrain(arena, random);
+        soldiers[0] = player;
+        String[] names = {"Rayo", "Nube", "Lince", "Cobra", "Halcón", "Puma", "Víbora"};
+        for (int i = 1; i < 8; i++) {
+            soldiers[i] = new Soldier(i < 4 ? Soldier.ALLY : Soldier.ENEMY, names[i - 1]);
+            brains[i - 1] = new BotBrain(soldiers[i], arena, grid, random);
+        }
+        for (int i = 0; i < grenades.length; i++) grenades[i] = new Grenade();
+        for (int i = 0; i < strikes.length; i++) strikes[i] = new Strike();
+        for (int i = 0; i < zones.length; i++) zones[i] = new Zone(arena.zones[i][0], arena.zones[i][1]);
         restart();
         state = GameState.MENU;
     }
 
     public void restart() {
-        player.reset(arena.playerX, arena.playerZ);
-        enemy.reset(arena.enemyX, arena.enemyZ, config.difficulty.enemyHealth);
-        brain.reset(enemy);
-        arsenal.reset();
+        mode = config.mode;
+        int level = profile.level();
+        if (config.primary.unlockLevel > level) config.primary = WeaponType.RIFLE;
+        if (config.perk.unlockLevel > level) config.perk = Perk.NONE;
+        arsenal.equip(config.primary, config.perk == Perk.HANDS ? 0.65f : 1f);
+        speedScale = config.perk == Perk.LIGHT ? 1.15f : 1f;
+
+        for (Soldier s : soldiers) { s.health = 0; s.kills = s.deaths = 0; }
+        for (Soldier s : soldiers) respawn(s);
+        for (BotBrain b : brains) b.reset();
+        for (Grenade g : grenades) g.active = false;
+        for (Strike s : strikes) s.active = false;
+        for (Zone z : zones) z.reset();
+        for (int i = 0; i < FEED; i++) { feed[i] = null; feedTime[i] = 0; }
         particles.clear();
         input.reset();
-        score = shotsFired = shotsHit = 0;
-        muzzleFlash = hitMarker = hurtFlash = recoil = time = 0;
-        aiming = false;
+        sounds.clear();
+        teamScore[0] = teamScore[1] = 0;
+        timeLeft = MATCH_TIME;
+        muzzleFlash = hitMarker = hurtFlash = recoil = uavTime = bannerTime = shake = 0;
+        streak = matchXp = shotsFired = shotsHit = 0;
+        winner = -1;
+        aiming = uavReady = strikeReady = false;
         state = GameState.PLAYING;
+    }
+
+    private void respawn(Soldier s) {
+        float side = s.team == Soldier.ALLY ? 1 : -1;
+        float[] best = arena.spawns[0];
+        float bestScore = -1;
+        for (float[] p : arena.spawns) {
+            float near = 2000;
+            for (Soldier o : soldiers) {
+                if (!o.alive() || o == s) continue;
+                float dx = o.x - p[0], dz = o.z - p[1] * side, d = dx * dx + dz * dz;
+                if (o.team == s.team) d *= 40; // un aliado encima molesta mucho menos
+                near = Math.min(near, d);
+            }
+            float score = near * (0.7f + random.nextFloat() * 0.3f);
+            if (score > bestScore) { bestScore = score; best = p; }
+        }
+        int hp = 100 + (s == player && config.perk == Perk.ARMOR ? 30 : 0);
+        s.spawn(best[0], best[1] * side, s.team == Soldier.ALLY ? 0 : (float) Math.PI, hp);
+        if (s == player) {
+            grenadeCount = 2;
+            input.clearAim();
+        }
     }
 
     public void update(float dt) {
         input.drainInto(frame);
-        if (state != GameState.PLAYING && state != GameState.WON) return;
+        if (state != GameState.PLAYING && state != GameState.ENDED) return;
         dt = Math.min(dt, 0.05f); // tras un tirón, no teletransportar
 
         muzzleFlash = Math.max(0, muzzleFlash - dt);
         hitMarker = Math.max(0, hitMarker - dt);
         hurtFlash = Math.max(0, hurtFlash - dt);
         recoil = Math.max(0, recoil - dt * 6);
-        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+        shake = Math.max(0, shake - dt * 2);
+        bannerTime = Math.max(0, bannerTime - dt);
+        for (int i = 0; i < FEED; i++) feedTime[i] = Math.max(0, feedTime[i] - dt);
         particles.update(dt);
-        if (state == GameState.WON) { enemy.deathTime += dt; return; }
+        for (Soldier s : soldiers) {
+            s.hitFlash = Math.max(0, s.hitFlash - dt);
+            if (!s.alive()) s.deathTime += dt;
+        }
+        if (state == GameState.ENDED) return;
 
-        time += dt;
-        aiming = frame.aim;
-        player.update(frame, dt, config.sensitivity, arena);
+        timeLeft -= dt;
+        uavTime = Math.max(0, uavTime - dt);
+        for (Soldier s : soldiers) updateLife(s, dt);
+        if (player.alive()) updatePlayer(dt);
+        else aiming = false;
+        updateBots(dt);
+        separate(dt);
+        for (Grenade g : grenades) {
+            if (g.update(dt, arena)) explode(g.x, g.y + 0.3f, g.z, Grenade.RADIUS, 140, g.owner);
+        }
+        for (Strike s : strikes) {
+            if (!s.active) continue;
+            s.timer -= dt;
+            if (s.timer <= 0) {
+                s.active = false;
+                explode(s.x, 0.5f, s.z, 5f, 170, player);
+            }
+        }
+        if (mode == GameMode.ZONES) updateZones(dt);
+        if (teamScore[0] >= mode.scoreLimit || teamScore[1] >= mode.scoreLimit || timeLeft <= 0) finish();
+    }
+
+    private void updateLife(Soldier s, float dt) {
+        if (!s.alive()) {
+            s.respawnTimer -= dt;
+            if (s.respawnTimer <= 0) {
+                respawn(s);
+                for (BotBrain b : brains) if (b.self == s) b.reset();
+            }
+            return;
+        }
+        s.protection = Math.max(0, s.protection - dt);
+        s.reveal = Math.max(0, s.reveal - dt);
+        s.sinceHurt += dt;
+        // La vida vuelve sola tras unos segundos sin recibir daño.
+        if (s.sinceHurt > 4f && s.health < s.maxHealth) {
+            s.regen += dt * 30;
+            int add = (int) s.regen;
+            s.regen -= add;
+            s.health = Math.min(s.maxHealth, s.health + add);
+        }
+    }
+
+    private void updatePlayer(float dt) {
+        aiming = frame.aim && player.slide <= 0;
+        float look = config.sensitivity;
+        if (aiming) look *= arsenal.current().type == WeaponType.SNIPER ? 0.25f : 0.55f;
+        float strideBefore = player.stride;
+        player.update(frame, dt, look, speedScale, arena);
+        if ((int) (player.stride / 2.1f) != (int) (strideBefore / 2.1f)) sounds.push(SoundQueue.STEP, 0.45f);
+
         if (frame.swap) arsenal.swap();
-        if (frame.reload) arsenal.current().startReload();
-        if (arsenal.update(dt, frame.fire)) shoot();
+        Weapon w = arsenal.current();
+        boolean wasReloading = w.isReloading();
+        if (frame.reload) w.startReload();
+        boolean assisted = config.autoFire && enemyInSight();
+        if (arsenal.update(dt, frame.fire || assisted, assisted)) shoot();
+        if (!wasReloading && arsenal.current().isReloading()) sounds.push(SoundQueue.RELOAD, 0.7f);
 
-        brain.update(enemy, player, config.difficulty, dt, enemyShot);
-        if (enemyShot.fired) {
-            float tx = player.x, ty = player.y + 1.2f, tz = player.z;
-            if (!enemyShot.hit) { // el fallo pasa visiblemente a un lado
+        if (frame.grenade && grenadeCount > 0 && throwGrenade(player, player.yaw, player.pitch, 14f)) {
+            grenadeCount--;
+        }
+        if (frame.uav && uavReady) {
+            uavReady = false;
+            uavTime = 25f;
+            announce("RADAR ACTIVO");
+        }
+        if (frame.strike && strikeReady) {
+            strikeReady = false;
+            callStrike();
+        }
+    }
+
+    private boolean enemyInSight() {
+        float cp = (float) Math.cos(player.pitch);
+        float dx = (float) -Math.sin(player.yaw) * cp, dy = (float) Math.sin(player.pitch);
+        float dz = (float) -Math.cos(player.yaw) * cp;
+        float ox = player.x, oy = player.eyeY(), oz = player.z;
+        WeaponType type = arsenal.current().type;
+        float range = type == WeaponType.SHOTGUN ? 14f : 60f;
+        float wall = arena.raycast(ox, oy, oz, dx, dy, dz, range);
+        for (Soldier s : soldiers) {
+            if (s.team == player.team || s.protection > 0) continue;
+            float d = s.rayHit(ox, oy, oz, dx, dy, dz);
+            if (d >= 0 && d < wall) return true;
+        }
+        return false;
+    }
+
+    private void shoot() {
+        WeaponType type = arsenal.current().type;
+        shotsFired++;
+        muzzleFlash = 0.05f;
+        recoil = 1f;
+        player.reveal = 1.5f;
+        player.protection = 0;
+        sounds.push(type.sound, 0.8f);
+
+        float spread = type.spread;
+        if (aiming) spread *= type == WeaponType.SNIPER ? 0.02f : type == WeaponType.SHOTGUN ? 0.65f : 0.3f;
+        if (player.crouching) spread *= 0.7f;
+        if (!player.grounded) spread *= 1.8f;
+
+        float ox = player.x, oy = player.eyeY(), oz = player.z;
+        boolean anyHit = false;
+        for (int pellet = 0; pellet < type.pellets; pellet++) {
+            float yaw = player.yaw + (random.nextFloat() - 0.5f) * spread * 2;
+            float pitch = player.pitch + (random.nextFloat() - 0.5f) * spread * 2;
+            float cp = (float) Math.cos(pitch);
+            float dx = (float) -Math.sin(yaw) * cp;
+            float dy = (float) Math.sin(pitch);
+            float dz = (float) -Math.cos(yaw) * cp;
+
+            float best = arena.raycast(ox, oy, oz, dx, dy, dz, 70f);
+            Soldier victim = null;
+            for (Soldier s : soldiers) {
+                if (s.team == player.team) continue;
+                float d = s.rayHit(ox, oy, oz, dx, dy, dz);
+                if (d >= 0 && d < best) { best = d; victim = s; }
+            }
+            float hx = ox + dx * best, hy = oy + dy * best, hz = oz + dz * best;
+            // La trazadora nace algo por delante y por debajo del ojo, cerca del cañón.
+            particles.tracer(ox + dx * 0.8f, oy + dy * 0.8f - 0.15f, oz + dz * 0.8f,
+                    hx, hy, hz, 1f, 0.85f, 0.4f);
+            int amount = Math.max(2, config.quality.particlesPerImpact / (type.pellets > 1 ? 3 : 1));
+            if (victim == null) {
+                if (best < 70f) particles.burst(hx, hy, hz, amount, 0.8f, 0.75f, 0.6f);
+                continue;
+            }
+            boolean head = victim.isHead(hy);
+            float damage = type.damage * (head ? 1.75f : 1f);
+            if (type == WeaponType.SHOTGUN) damage *= Math.max(0.2f, Math.min(1f, 1f - (best - 6f) / 14f));
+            particles.burst(hx, hy, hz, amount, 0.9f, 0.15f, 0.1f);
+            anyHit = true;
+            damage(victim, Math.round(damage), player, head);
+        }
+        if (anyHit) shotsHit++;
+    }
+
+    private boolean throwGrenade(Soldier from, float yaw, float pitch, float speed) {
+        for (Grenade g : grenades) {
+            if (g.active) continue;
+            float cp = (float) Math.cos(pitch);
+            g.launch(from, (float) -Math.sin(yaw) * cp, (float) Math.sin(pitch),
+                    (float) -Math.cos(yaw) * cp, speed);
+            return true;
+        }
+        return false;
+    }
+
+    private void callStrike() {
+        announce("ATAQUE AÉREO EN CAMINO");
+        int n = 0;
+        for (Soldier s : soldiers) {
+            if (s.team == player.team || !s.alive()) continue;
+            addStrike(n++, s.x, s.z);
+        }
+        while (n < 5) addStrike(n++, random.nextFloat() * 24 - 12, -random.nextFloat() * 16);
+    }
+
+    private void addStrike(int i, float x, float z) {
+        if (i >= strikes.length) return;
+        strikes[i].active = true;
+        strikes[i].x = x;
+        strikes[i].z = z;
+        strikes[i].timer = 1.2f + i * 0.2f;
+    }
+
+    private void explode(float x, float y, float z, float radius, int power, Soldier owner) {
+        int amount = config.quality.particlesPerImpact;
+        particles.burst(x, y, z, amount * 5, 1f, 0.55f, 0.1f);
+        particles.burst(x, y + 0.5f, z, amount * 3, 0.3f, 0.3f, 0.3f);
+        float pd = (float) Math.hypot(x - player.x, z - player.z);
+        sounds.push(SoundQueue.EXPLOSION, 1f / (1f + pd * 0.05f));
+        shake = Math.max(shake, Math.max(0, 1f - pd / 14f));
+        for (Soldier s : soldiers) {
+            // Sin fuego amigo, pero la propia granada sí hiere.
+            if (!s.alive() || (s.team == owner.team && s != owner)) continue;
+            float dx = s.x - x, dy = s.y + 0.9f - y, dz = s.z - z;
+            float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d >= radius || !arena.lineOfSight(x, y, z, s.x, s.y + s.height * 0.7f, s.z)) continue;
+            damage(s, Math.round(power * (1f - d / radius * 0.7f)), owner, false);
+        }
+    }
+
+    /** Aplica daño y, si mata, reparte puntos, rachas y experiencia. */
+    public void damage(Soldier victim, int amount, Soldier attacker, boolean head) {
+        if (!victim.alive() || victim.protection > 0) return;
+        victim.health = Math.max(0, victim.health - amount);
+        victim.hitFlash = 0.12f;
+        victim.sinceHurt = 0;
+        if (victim == player) {
+            hurtFlash = 0.35f;
+            sounds.push(SoundQueue.HURT, 0.6f);
+        } else {
+            for (BotBrain b : brains) if (b.self == victim) b.alert(attacker.x, attacker.z);
+        }
+        if (attacker == player && victim != player) {
+            hitMarker = 0.15f;
+            sounds.push(SoundQueue.HIT, 0.7f);
+        }
+        if (victim.alive()) return;
+
+        victim.deaths++;
+        victim.deathTime = 0;
+        victim.respawnTimer = RESPAWN;
+        particles.burst(victim.x, victim.y + 1f, victim.z, config.quality.particlesPerImpact * 2,
+                0.9f, 0.3f, 0.1f);
+        pushFeed(attacker.name + (head ? "  ◎▸  " : "  ▸  ") + victim.name, attacker.team);
+        if (victim == player) {
+            streak = 0;
+            input.clearAim();
+        }
+        if (attacker == victim) return;
+        attacker.kills++;
+        if (mode == GameMode.TEAM) teamScore[attacker.team]++;
+        if (attacker != player) return;
+
+        streak++;
+        profile.kills++;
+        matchXp += head ? 150 : 100;
+        sounds.push(SoundQueue.KILL, 0.8f);
+        if (head) announce("TIRO A LA CABEZA");
+        if (streak == UAV_STREAK) { uavReady = true; announce("RACHA 3: RADAR LISTO"); sounds.push(SoundQueue.STREAK, 1f); }
+        if (streak == STRIKE_STREAK) { strikeReady = true; announce("RACHA 5: ATAQUE AÉREO LISTO"); sounds.push(SoundQueue.STREAK, 1f); }
+    }
+
+    private void updateBots(float dt) {
+        Difficulty enemySkill = config.difficulty;
+        for (int i = 0; i < brains.length; i++) {
+            BotBrain brain = brains[i];
+            Soldier bot = brain.self;
+            if (!bot.alive()) continue;
+            if (brain.needsGoal()) chooseGoal(brain, i);
+            Difficulty skill = bot.team == Soldier.ENEMY ? enemySkill : Difficulty.NORMAL;
+            brain.update(soldiers, skill, dt, action);
+            if (action.grenade) throwGrenade(bot, bot.yaw, 0.15f, 10f);
+            if (!action.shot) continue;
+            Soldier t = action.target;
+            bot.reveal = 1.5f;
+            bot.protection = 0;
+            float pd = (float) Math.hypot(bot.x - player.x, bot.z - player.z);
+            sounds.push(SoundQueue.SHOT_FAR, 0.9f / (1f + pd * 0.12f));
+            float tx = t.x, ty = t.y + t.height * 0.65f, tz = t.z;
+            if (!action.hit) { // el fallo pasa visiblemente a un lado
                 tx += random.nextBoolean() ? 0.9f : -0.9f;
                 ty += 0.4f;
             }
-            particles.tracer(enemy.x, enemy.y + 1.3f, enemy.z, tx, ty, tz, 1f, 0.3f, 0.2f);
-            if (enemyShot.hit) {
-                player.damage(config.difficulty.enemyDamage);
-                hurtFlash = 0.35f;
-                if (player.health == 0) state = GameState.LOST;
+            float red = bot.team == Soldier.ENEMY ? 0.3f : 0.7f;
+            float blue = bot.team == Soldier.ENEMY ? 0.2f : 1f;
+            particles.tracer(bot.x, bot.y + 1.3f, bot.z, tx, ty, tz,
+                    bot.team == Soldier.ENEMY ? 1f : red, bot.team == Soldier.ENEMY ? red : 0.8f, blue);
+            if (action.hit) damage(t, skill.damage, bot, false);
+        }
+    }
+
+    private void chooseGoal(BotBrain brain, int index) {
+        Soldier bot = brain.self;
+        float cx = 0, cz = 0, spread = 2.5f;
+        if (mode == GameMode.ZONES) {
+            Zone pick = null;
+            float best = Float.MAX_VALUE;
+            for (Zone z : zones) {
+                if (z.owner == bot.team) continue;
+                float d = (float) Math.hypot(z.x - bot.x, z.z - bot.z) + random.nextFloat() * 18;
+                if (d < best) { best = d; pick = z; }
+            }
+            if (pick == null) pick = zones[random.nextInt(zones.length)];
+            cx = pick.x;
+            cz = pick.z;
+        } else {
+            // Cazar: ir hacia la zona donde anda algún rival.
+            Soldier rival = null;
+            for (int tries = 0; tries < 10 && rival == null; tries++) {
+                Soldier s = soldiers[random.nextInt(soldiers.length)];
+                if (s.team != bot.team && s.alive()) rival = s;
+            }
+            if (rival != null) { cx = rival.x; cz = rival.z; spread = 6f; }
+            else spread = 14f;
+        }
+        for (int tries = 0; tries < 20; tries++) {
+            float x = cx + (random.nextFloat() * 2 - 1) * spread;
+            float z = cz + (random.nextFloat() * 2 - 1) * spread;
+            x = Math.max(-19f, Math.min(19f, x));
+            z = Math.max(-19f, Math.min(19f, z));
+            if (grid.isFree(x, z)) { brain.setGoal(x, z); return; }
+        }
+    }
+
+    /** Evita que dos combatientes queden encimados. */
+    private void separate(float dt) {
+        for (int i = 1; i < soldiers.length; i++) {
+            Soldier a = soldiers[i];
+            if (!a.alive()) continue;
+            for (int j = 0; j < i; j++) {
+                Soldier b = soldiers[j];
+                if (!b.alive()) continue;
+                float dx = a.x - b.x, dz = a.z - b.z, d2 = dx * dx + dz * dz;
+                if (d2 >= 0.49f) continue;
+                float d = (float) Math.sqrt(d2) + 0.001f;
+                a.move(dx / d * dt * 1.5f, dz / d * dt * 1.5f, 0, arena.boxes);
             }
         }
     }
 
-    private void shoot() {
-        Weapon w = arsenal.current();
-        shotsFired++;
-        muzzleFlash = 0.05f;
-        recoil = 1f;
-        float spread = w.spread * (aiming ? 0.3f : 1f);
-        float yaw = player.yaw + (random.nextFloat() - 0.5f) * spread * 2;
-        float pitch = player.pitch + (random.nextFloat() - 0.5f) * spread * 2;
-        float cp = (float) Math.cos(pitch);
-        float dx = (float) -Math.sin(yaw) * cp;
-        float dy = (float) Math.sin(pitch);
-        float dz = (float) -Math.cos(yaw) * cp;
-        float ox = player.x, oy = player.eyeY(), oz = player.z;
-
-        float wall = arena.raycast(ox, oy, oz, dx, dy, dz, 60f);
-        float body = enemy.rayHit(ox, oy, oz, dx, dy, dz);
-        boolean hit = body >= 0 && body < wall;
-        float dist = hit ? body : wall;
-        float hx = ox + dx * dist, hy = oy + dy * dist, hz = oz + dz * dist;
-
-        // La trazadora nace algo por delante y por debajo del ojo, cerca del cañón.
-        particles.tracer(ox + dx * 0.8f, oy + dy * 0.8f - 0.15f, oz + dz * 0.8f,
-                hx, hy, hz, 1f, 0.85f, 0.4f);
-        int amount = config.quality.particlesPerImpact;
-        if (!hit) {
-            if (dist < 60f) particles.burst(hx, hy, hz, amount, 0.8f, 0.75f, 0.6f);
-            return;
+    private void updateZones(float dt) {
+        for (int i = 0; i < zones.length; i++) {
+            Zone z = zones[i];
+            int allies = 0, enemies = 0;
+            for (Soldier s : soldiers) {
+                if (!z.contains(s)) continue;
+                if (s.team == Soldier.ALLY) allies++;
+                else enemies++;
+            }
+            if (z.update(allies, enemies, dt)) {
+                String name = String.valueOf((char) ('A' + i));
+                announce((z.owner == Soldier.ALLY ? "Zona " + name + " capturada" : "Perdimos la zona " + name));
+                sounds.push(SoundQueue.CAPTURE, 0.7f);
+                if (z.owner == Soldier.ALLY && z.contains(player)) matchXp += 150;
+            }
+            if (z.owner >= 0) teamScore[z.owner] += dt * 0.55f;
         }
-        boolean head = enemy.isHead(hy);
-        enemy.damage(head ? w.damage * 2 : w.damage);
-        particles.burst(hx, hy, hz, amount, 0.9f, 0.15f, 0.1f);
-        shotsHit++;
-        hitMarker = 0.15f;
-        score += head ? 20 : 10;
-        if (!enemy.alive()) {
-            score += 500 + player.health * 5;
-            particles.burst(enemy.x, enemy.y + 1f, enemy.z, amount * 4, 1f, 0.5f, 0.1f);
-            state = GameState.WON;
+    }
+
+    private void announce(String text) {
+        banner = text;
+        bannerTime = 2.2f;
+    }
+
+    private void pushFeed(String text, int team) {
+        for (int i = FEED - 1; i > 0; i--) {
+            feed[i] = feed[i - 1];
+            feedTeam[i] = feedTeam[i - 1];
+            feedTime[i] = feedTime[i - 1];
         }
+        feed[0] = text;
+        feedTeam[0] = team;
+        feedTime[0] = 5f;
+    }
+
+    private void finish() {
+        state = GameState.ENDED;
+        menu.open(Menu.Page.MAIN);
+        int a = (int) teamScore[0], e = (int) teamScore[1];
+        winner = a > e ? Soldier.ALLY : e > a ? Soldier.ENEMY : -1;
+        matchXp += winner == Soldier.ALLY ? 500 : 150;
+        profile.xp += matchXp;
+        profile.matches++;
+        if (winner == Soldier.ALLY) profile.wins++;
+        profileDirty = true;
+    }
+
+    public void pause() {
+        if (state != GameState.PLAYING) return;
+        state = GameState.PAUSED;
+        menu.open(Menu.Page.MAIN);
+    }
+
+    public void resume() {
+        input.reset();
+        state = GameState.PLAYING;
+    }
+
+    /** Botón "atrás" del teléfono. */
+    public void back() {
+        if (state == GameState.PLAYING) pause();
+        else if (menu.page != Menu.Page.MAIN) menu.open(Menu.Page.MAIN);
+        else if (state == GameState.PAUSED) resume();
+        else state = GameState.MENU;
     }
 }

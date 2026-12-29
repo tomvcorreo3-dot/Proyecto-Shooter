@@ -4,16 +4,17 @@ import com.vertex.shooter.levels.Arena;
 import com.vertex.shooter.physics.Box;
 import java.util.Arrays;
 
-/** Rejilla de navegación de 1 m con A*. Los arrays se reservan una sola vez. */
+/** Rejilla de navegación de 1 m con A* sobre un montículo binario. */
 public final class NavGrid {
     public static final int N = (int) (Arena.HALF * 2);
 
     private final boolean[] blocked = new boolean[N * N];
     private final float[] cost = new float[N * N];
-    private final float[] score = new float[N * N];
     private final int[] parent = new int[N * N];
-    private final boolean[] open = new boolean[N * N];
     private final boolean[] closed = new boolean[N * N];
+    private final int[] heap = new int[N * N * 8];
+    private final float[] keys = new float[N * N * 8];
+    private int size;
 
     public NavGrid(Arena arena, float radius) {
         for (int cz = 0; cz < N; cz++) {
@@ -38,6 +39,8 @@ public final class NavGrid {
 
     public boolean isBlocked(int cx, int cz) { return blocked[cz * N + cx]; }
 
+    public boolean isFree(float x, float z) { return !isBlocked(cellOf(x), cellOf(z)); }
+
     /**
      * Calcula la ruta y escribe las celdas en {@code out} (de origen a destino, sin el origen).
      * @return número de celdas, o 0 si no hay ruta.
@@ -47,21 +50,18 @@ public final class NavGrid {
         int goal = cellOf(tz) * N + cellOf(tx);
         if (blocked[goal] || start == goal) return 0;
 
-        Arrays.fill(open, false);
         Arrays.fill(closed, false);
+        Arrays.fill(cost, Float.MAX_VALUE);
         cost[start] = 0;
-        score[start] = heuristic(start, goal);
         parent[start] = -1;
-        open[start] = true;
+        size = 0;
+        push(start, heuristic(start, goal));
 
-        while (true) {
-            int cur = -1;
-            for (int i = 0; i < N * N; i++) {
-                if (open[i] && (cur < 0 || score[i] < score[cur])) cur = i;
-            }
-            if (cur < 0) return 0;
-            if (cur == goal) break;
-            open[cur] = false;
+        boolean found = false;
+        while (size > 0) {
+            int cur = pop();
+            if (closed[cur]) continue;
+            if (cur == goal) { found = true; break; }
             closed[cur] = true;
 
             int x = cur % N, z = cur / N;
@@ -74,15 +74,15 @@ public final class NavGrid {
                     // No cortar esquinas en diagonal.
                     if (dx != 0 && dz != 0 && (blocked[z * N + nx] || blocked[nz * N + x])) continue;
                     float g = cost[cur] + (dx != 0 && dz != 0 ? 1.4142f : 1f);
-                    if (!open[n] || g < cost[n]) {
+                    if (g < cost[n]) {
                         cost[n] = g;
-                        score[n] = g + heuristic(n, goal);
                         parent[n] = cur;
-                        open[n] = true;
+                        push(n, g + heuristic(n, goal));
                     }
                 }
             }
         }
+        if (!found) return 0;
 
         int len = 0;
         for (int c = goal; c != start; c = parent[c]) len++;
@@ -90,6 +90,36 @@ public final class NavGrid {
         int i = len - 1;
         for (int c = goal; c != start; c = parent[c]) out[i--] = c;
         return len;
+    }
+
+    private void push(int node, float key) {
+        int i = size++;
+        while (i > 0) {
+            int up = (i - 1) / 2;
+            if (keys[up] <= key) break;
+            heap[i] = heap[up];
+            keys[i] = keys[up];
+            i = up;
+        }
+        heap[i] = node;
+        keys[i] = key;
+    }
+
+    private int pop() {
+        int result = heap[0], node = heap[--size];
+        float key = keys[size];
+        int i = 0;
+        while (i * 2 + 1 < size) {
+            int c = i * 2 + 1;
+            if (c + 1 < size && keys[c + 1] < keys[c]) c++;
+            if (keys[c] >= key) break;
+            heap[i] = heap[c];
+            keys[i] = keys[c];
+            i = c;
+        }
+        heap[i] = node;
+        keys[i] = key;
+        return result;
     }
 
     private static float heuristic(int a, int b) {

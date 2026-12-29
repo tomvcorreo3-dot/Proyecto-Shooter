@@ -9,7 +9,7 @@ public final class Particles {
         public float x, y, z, vx, vy, vz, life, maxLife, size, length, yaw, pitch, r, g, b;
     }
 
-    public final P[] pool = new P[256];
+    public final P[] pool = new P[600];
     private int next;
     private final Random random = new Random(7);
 

@@ -8,7 +8,8 @@ public class Body {
 
     public float x, y, z, vy;
     public boolean grounded;
-    public final float radius, height;
+    public final float radius;
+    public float height;
 
     public Body(float radius, float height) { this.radius = radius; this.height = height; }
 

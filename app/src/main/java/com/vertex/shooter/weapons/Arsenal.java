@@ -1,33 +1,35 @@
 package com.vertex.shooter.weapons;
 
-/** Armas del jugador y cambio entre ellas. */
+/** Arma principal y pistola. */
 public final class Arsenal {
-    private final Weapon[] weapons = {
-            new Weapon("Fusil", 30, 120, 14, 0.11f, 1.8f, 0.025f, true),
-            new Weapon("Pistola", 12, 60, 28, 0.28f, 1.1f, 0.010f, false),
-    };
+    private final Weapon[] weapons = new Weapon[2];
     private int index;
     private boolean triggerHeld;
 
-    public Weapon current() { return weapons[index]; }
-    public int index() { return index; }
+    public Arsenal() { equip(WeaponType.RIFLE, 1f); }
 
-    public void reset() {
-        for (Weapon w : weapons) w.reset();
+    public void equip(WeaponType primary, float reloadScale) {
+        weapons[0] = new Weapon(primary, reloadScale);
+        weapons[1] = new Weapon(WeaponType.PISTOL, reloadScale);
         index = 0;
         triggerHeld = false;
     }
+
+    public Weapon current() { return weapons[index]; }
 
     public void swap() {
         current().cancelReload();
         index = (index + 1) % weapons.length;
     }
 
-    /** @return true si el arma actual disparó. Las semiautomáticas exigen soltar el botón. */
-    public boolean update(float dt, boolean fire) {
+    /**
+     * Las semiautomáticas exigen soltar el botón, salvo con disparo automático.
+     * @return true si el arma actual disparó.
+     */
+    public boolean update(float dt, boolean fire, boolean assisted) {
         for (Weapon w : weapons) w.update(dt);
         boolean shot = false;
-        if (fire && (current().automatic || !triggerHeld)) shot = current().tryFire();
+        if (fire && (current().type.automatic || assisted || !triggerHeld)) shot = current().tryFire();
         triggerHeld = fire;
         return shot;
     }

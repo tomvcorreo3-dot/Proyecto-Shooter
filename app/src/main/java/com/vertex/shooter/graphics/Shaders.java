@@ -64,7 +64,7 @@ final class Shaders {
             "  float fd = length(toFlash);\n" +
             "  color += uFlash * vec3(1.0, 0.7, 0.35) * max(dot(n, toFlash / max(fd, 0.001)), 0.0) / (1.0 + fd * fd * 0.15);\n" +
             "  color = mix(color, vColor.rgb, vColor.a);\n" +
-            "  float fog = uFog * clamp((dist - 10.0) / 28.0, 0.0, 0.8);\n" +
+            "  float fog = uFog * clamp((dist - 18.0) / 45.0, 0.0, 0.8);\n" +
             "  fragColor = vec4(mix(color, vec3(0.09, 0.12, 0.18), fog), 1.0);\n" +
             "}\n";
 }

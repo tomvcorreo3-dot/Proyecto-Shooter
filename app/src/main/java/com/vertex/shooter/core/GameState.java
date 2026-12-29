@@ -1,3 +1,3 @@
 package com.vertex.shooter.core;
 
-public enum GameState { MENU, PLAYING, PAUSED, WON, LOST }
+public enum GameState { MENU, PLAYING, PAUSED, ENDED }

@@ -4,36 +4,49 @@ import com.vertex.shooter.physics.Box;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Escenario de prueba: recinto de 24 x 24 m con muros y coberturas generados por código. */
+/** Mapa de 40 x 40 m, simétrico para los dos equipos, generado por código. */
 public final class Arena {
-    public static final float HALF = 12f;
+    public static final float HALF = 20f;
 
     public final List<Box> boxes = new ArrayList<>();
-    public final float playerX = 0f, playerZ = 9f;
-    public final float enemyX = 0f, enemyZ = -8f;
+    /** Zonas de captura A, B y C: {x, z}. */
+    public final float[][] zones = {{-15, 0}, {0, 0}, {15, 0}};
+    /** Apariciones: {x, z}. El equipo aliado usa z positiva y el enemigo su espejo. */
+    public final float[][] spawns = {{0, 17}, {-6, 17}, {6, 17}, {-15, 17}, {15, 17}, {-17, 12}, {17, 12}};
 
     public Arena() {
-        float h = 3.5f, t = 1f, span = HALF * 2 + t * 2;
+        float h = 4f, t = 1f, span = HALF * 2 + t * 2;
         add(0, h / 2, -HALF - t / 2, span, h, t, 0.32f, 0.36f, 0.44f);
         add(0, h / 2, HALF + t / 2, span, h, t, 0.32f, 0.36f, 0.44f);
         add(-HALF - t / 2, h / 2, 0, t, h, HALF * 2, 0.28f, 0.33f, 0.40f);
         add(HALF + t / 2, h / 2, 0, t, h, HALF * 2, 0.28f, 0.33f, 0.40f);
 
-        // Muro central y pilares
-        add(0, 1.3f, 0, 5f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
-        add(-7, 1.5f, -4, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
-        add(7, 1.5f, -4, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
-        add(-6, 1.3f, 5, 1f, 2.6f, 4f, 0.55f, 0.30f, 0.22f);
-        add(6, 1.3f, 5, 1f, 2.6f, 4f, 0.55f, 0.30f, 0.22f);
+        // Centro
+        add(0, 1.3f, 0, 6f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
+        add(-10, 1.3f, 0, 1f, 2.6f, 6f, 0.55f, 0.30f, 0.22f);
+        add(10, 1.3f, 0, 1f, 2.6f, 6f, 0.55f, 0.30f, 0.22f);
 
-        // Cajas bajas: se pueden saltar
-        add(-3, 0.45f, -6, 1.4f, 0.9f, 1.4f, 0.62f, 0.48f, 0.22f);
-        add(3, 0.45f, 4, 1.4f, 0.9f, 1.4f, 0.62f, 0.48f, 0.22f);
-        add(9, 0.45f, 2, 1.4f, 0.9f, 1.4f, 0.62f, 0.48f, 0.22f);
+        for (int s = -1; s <= 1; s += 2) {
+            add(-5, 1.5f, s * 7, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
+            add(5, 1.5f, s * 7, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
+            add(0, 1.0f, s * 12, 6f, 2f, 1f, 0.36f, 0.45f, 0.34f);
+            add(-13, 1.3f, s * 9, 5f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
+            add(13, 1.3f, s * 9, 5f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
+            float[][] crates = {{-3, 3.5f}, {8, 3}, {-16, 4}, {10, 14}, {-10, 14}};
+            for (float[] c : crates) add(c[0], 0.45f, s * c[1], 1.4f, 0.9f, 1.4f, 0.62f, 0.48f, 0.22f);
+        }
     }
 
     private void add(float cx, float cy, float cz, float sx, float sy, float sz, float r, float g, float b) {
         boxes.add(new Box(cx, cy, cz, sx, sy, sz, r, g, b));
+    }
+
+    public boolean inside(float x, float y, float z) {
+        for (int i = 0; i < boxes.size(); i++) {
+            Box b = boxes.get(i);
+            if (x > b.minX && x < b.maxX && y > b.minY && y < b.maxY && z > b.minZ && z < b.maxZ) return true;
+        }
+        return false;
     }
 
     /** Distancia hasta el primer obstáculo (o el suelo) en la dirección dada, limitada a {@code max}. */

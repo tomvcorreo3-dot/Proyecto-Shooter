@@ -1,9 +1,10 @@
 package com.vertex.shooter.engine;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.opengl.GLSurfaceView;
-import android.os.Debug;
 import android.os.SystemClock;
+import com.vertex.shooter.audio.SoundEngine;
 import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.graphics.SceneRenderer;
 import com.vertex.shooter.optimization.PerfMonitor;
@@ -21,13 +22,16 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
     private HudView hud;
 
     private int renderW, renderH;
-    private long lastFrame, lastHud, lastMemory;
-    private float javaMb, nativeMb;
+    private long lastFrame, lastHud;
+    private final SoundEngine audio;
+    private final SharedPreferences prefs;
     private float appliedScale = 1f;
 
-    public GameSurface(Context context, Game game) {
+    public GameSurface(Context context, Game game, SoundEngine audio, SharedPreferences prefs) {
         super(context);
         this.game = game;
+        this.audio = audio;
+        this.prefs = prefs;
         setEGLContextClientVersion(3);
         setPreserveEGLContextOnPause(true);
         setRenderer(this);
@@ -58,6 +62,7 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
 
         applyRenderScale();
         game.update(interval / 1000f);
+        flush();
         gpu.begin();
         scene.draw(game);
         gpu.end();
@@ -90,23 +95,37 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
         long ms = SystemClock.uptimeMillis();
         if (ms - lastHud < 33) return;
         lastHud = ms;
-        if (ms - lastMemory > 1000) {
-            lastMemory = ms;
-            Runtime rt = Runtime.getRuntime();
-            javaMb = (rt.totalMemory() - rt.freeMemory()) / 1048576f;
-            nativeMb = Debug.getNativeHeapAllocatedSize() / 1048576f;
+        hud.publish(game, perf, renderW, renderH, scene.visibleObjects, scene.drawCalls);
+    }
+
+    /** Reproduce los sonidos pendientes y guarda el progreso si cambió. */
+    private void flush() {
+        if (game.config.sound) {
+            for (int i = 0; i < game.sounds.size; i++) audio.play(game.sounds.ids[i], game.sounds.volumes[i]);
         }
-        hud.publish(game, perf, renderW, renderH, scene.visibleObjects, scene.drawCalls, javaMb, nativeMb);
+        game.sounds.clear();
+        if (game.profileDirty) {
+            game.profileDirty = false;
+            prefs.edit().putString("profile", game.profile.encode(game.config)).apply();
+        }
     }
 
     public void pauseGame() {
         queueEvent(() -> {
-            if (game.state == GameState.PLAYING) game.state = GameState.PAUSED;
+            game.pause();
+            publishNow();
+        });
+    }
+
+    public void back() {
+        queueEvent(() -> {
+            game.back();
             publishNow();
         });
     }
 
     public void publishNow() {
+        flush();
         lastHud = 0;
         publish();
     }
