@@ -28,4 +28,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk vertice.apk
-          gh release create "v0.3-build${{ github.run_number }}" vertice.apk --latest --target "$GITHUB_SHA" --title "Vertice 0.3 (compilacion ${{ github.run_number }})" --notes "APK de prueba (debug)."
+          gh release create "v0.4-build${{ github.run_number }}" vertice.apk --latest --target "$GITHUB_SHA" --title "Vertice 0.4 (compilacion ${{ github.run_number }})" --notes "APK de prueba (debug)."

@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView;
 import android.os.SystemClock;
 import com.vertex.shooter.audio.SoundEngine;
 import com.vertex.shooter.core.GameState;
+import com.vertex.shooter.graphics.Mesh;
 import com.vertex.shooter.graphics.SceneRenderer;
 import com.vertex.shooter.optimization.PerfMonitor;
 import com.vertex.shooter.systems.Game;
@@ -16,7 +17,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Bucle principal en el hilo de OpenGL: actualizar, dibujar, medir y limitar FPS. */
 public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final Game game;
-    private final SceneRenderer scene = new SceneRenderer();
+    private final SceneRenderer scene;
     private final PerfMonitor perf = new PerfMonitor();
     private final GpuTimer gpu = new GpuTimer();
     private HudView hud;
@@ -27,12 +28,14 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
     private final SharedPreferences prefs;
     private float appliedScale = 1f;
 
-    public GameSurface(Context context, Game game, SoundEngine audio, SharedPreferences prefs) {
+    public GameSurface(Context context, Game game, SoundEngine audio, SharedPreferences prefs, Mesh wings) {
         super(context);
         this.game = game;
         this.audio = audio;
         this.prefs = prefs;
+        this.scene = new SceneRenderer(wings);
         setEGLContextClientVersion(3);
+        setEGLConfigChooser(new SmoothConfig());
         setPreserveEGLContextOnPause(true);
         setRenderer(this);
     }
@@ -41,7 +44,7 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
 
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
-        scene.create();
+        scene.create(game);
         gpu.create();
         lastFrame = 0;
     }

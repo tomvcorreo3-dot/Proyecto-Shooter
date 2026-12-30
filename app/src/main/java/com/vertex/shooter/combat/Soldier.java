@@ -12,6 +12,8 @@ public class Soldier extends Body {
     public final String name;
     public float yaw, walkPhase, hitFlash, deathTime, respawnTimer, protection, sinceHurt, reveal, regen;
     public int health = 100, maxHealth = 100, kills, deaths;
+    /** Para animar: posición anterior y cuánto se está moviendo (0 a 1). */
+    public float lastX, lastZ, moving;
 
     public Soldier(int team, String name) {
         super(0.35f, STAND);
@@ -21,6 +23,7 @@ public class Soldier extends Body {
 
     public void spawn(float px, float pz, float facing, int hp) {
         x = px; y = 0; z = pz; vy = 0;
+        lastX = px; lastZ = pz; moving = 0;
         height = STAND;
         yaw = facing;
         walkPhase = hitFlash = deathTime = respawnTimer = reveal = regen = 0;

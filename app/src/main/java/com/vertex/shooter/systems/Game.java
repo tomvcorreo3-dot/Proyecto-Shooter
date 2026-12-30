@@ -11,6 +11,7 @@ import com.vertex.shooter.core.SoundQueue;
 import com.vertex.shooter.levels.Arena;
 import com.vertex.shooter.player.Player;
 import com.vertex.shooter.weapons.Arsenal;
+import com.vertex.shooter.weapons.Bolt;
 import com.vertex.shooter.weapons.Grenade;
 import com.vertex.shooter.weapons.Perk;
 import com.vertex.shooter.weapons.Weapon;
@@ -42,6 +43,9 @@ public final class Game {
     public final Grenade[] grenades = new Grenade[8];
     public final Strike[] strikes = new Strike[6];
     public final Zone[] zones = new Zone[3];
+    public final Bolt[] bolts = new Bolt[12];
+    /** Valores solo para animar la vista. */
+    public float clock, swapTime, adsBlend, swayX, swayY;
     public final Menu menu = new Menu();
 
     public GameState state = GameState.MENU;
@@ -70,6 +74,7 @@ public final class Game {
         }
         for (int i = 0; i < grenades.length; i++) grenades[i] = new Grenade();
         for (int i = 0; i < strikes.length; i++) strikes[i] = new Strike();
+        for (int i = 0; i < bolts.length; i++) bolts[i] = new Bolt();
         for (int i = 0; i < zones.length; i++) zones[i] = new Zone(arena.zones[i][0], arena.zones[i][1]);
         restart();
         state = GameState.MENU;
@@ -89,6 +94,8 @@ public final class Game {
         for (Grenade g : grenades) g.active = false;
         for (Strike s : strikes) s.active = false;
         for (Zone z : zones) z.reset();
+        for (Bolt b : bolts) b.active = false;
+        swapTime = adsBlend = swayX = swayY = 0;
         for (int i = 0; i < FEED; i++) { feed[i] = null; feedTime[i] = 0; }
         particles.clear();
         input.reset();
@@ -127,6 +134,7 @@ public final class Game {
 
     public void update(float dt) {
         input.drainInto(frame);
+        clock += Math.min(dt, 0.05f);
         if (state != GameState.PLAYING && state != GameState.ENDED) return;
         dt = Math.min(dt, 0.05f); // tras un tirón, no teletransportar
 
@@ -151,6 +159,8 @@ public final class Game {
         else aiming = false;
         updateBots(dt);
         separate(dt);
+        animate(dt);
+        updateBolts(dt);
         for (Grenade g : grenades) {
             if (g.update(dt, arena)) explode(g.x, g.y + 0.3f, g.z, Grenade.RADIUS, 140, g.owner);
         }
@@ -164,6 +174,101 @@ public final class Game {
         }
         if (mode == GameMode.ZONES) updateZones(dt);
         if (teamScore[0] >= mode.scoreLimit || teamScore[1] >= mode.scoreLimit || timeLeft <= 0) finish();
+    }
+
+    private void animate(float dt) {
+        for (Soldier s : soldiers) {
+            float speed = (float) Math.hypot(s.x - s.lastX, s.z - s.lastZ) / Math.max(dt, 1e-4f);
+            s.moving += (Math.min(1f, speed / 3f) - s.moving) * Math.min(1f, dt * 10);
+            s.lastX = s.x;
+            s.lastZ = s.z;
+        }
+        swapTime = Math.max(0, swapTime - dt);
+        adsBlend += ((aiming ? 1 : 0) - adsBlend) * Math.min(1f, dt * 14);
+        float k = Math.min(1f, dt * 12);
+        swayX += (Math.max(-1, Math.min(1, frame.lookX * 12)) - swayX) * k;
+        swayY += (Math.max(-1, Math.min(1, frame.lookY * 12)) - swayY) * k;
+    }
+
+    private void updateBolts(float dt) {
+        for (Bolt b : bolts) {
+            if (!b.active) continue;
+            b.life -= dt;
+            if (b.life <= 0) { b.active = false; continue; }
+            float step = Bolt.SPEED * dt;
+            float dx = b.vx / Bolt.SPEED, dy = b.vy / Bolt.SPEED, dz = b.vz / Bolt.SPEED;
+            float wall = arena.raycast(b.x, b.y, b.z, dx, dy, dz, step);
+            float best = wall;
+            Soldier victim = null;
+            for (Soldier s : soldiers) {
+                if (s.team == player.team) continue;
+                float d = s.rayHit(b.x, b.y, b.z, dx, dy, dz);
+                if (d >= 0 && d < best) { best = d; victim = s; }
+            }
+            b.x += dx * best;
+            b.y += dy * best;
+            b.z += dz * best;
+            if (victim != null || wall < step) burstBolt(b, victim);
+        }
+    }
+
+    private void burstBolt(Bolt b, Soldier direct) {
+        b.active = false;
+        int amount = config.quality.particlesPerImpact;
+        particles.fire(b.x, b.y, b.z, amount * 2, 0.28f, 0.25f, 0.85f, 1f);
+        particles.burst(b.x, b.y, b.z, amount * 2, 0.55f, 0.95f, 1f);
+        float pd = (float) Math.hypot(b.x - player.x, b.z - player.z);
+        sounds.push(SoundQueue.BOLT_HIT, 1f / (1f + pd * 0.06f));
+        boolean hit = false;
+        if (direct != null && direct.protection <= 0) {
+            boolean head = direct.isHead(b.y);
+            damage(direct, Math.round(WeaponType.WINGS.damage * (head ? 1.5f : 1f)), player, head);
+            hit = true;
+        }
+        for (Soldier s : soldiers) {
+            if (s == direct || s.team == player.team || !s.alive() || s.protection > 0) continue;
+            float dx = s.x - b.x, dy = s.y + 0.9f - b.y, dz = s.z - b.z;
+            float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d >= Bolt.SPLASH) continue;
+            // Se comprueba la visión desde un punto algo separado de la pared golpeada.
+            float back = 0.1f / Bolt.SPEED;
+            if (!arena.lineOfSight(b.x - b.vx * back, b.y - b.vy * back + 0.05f, b.z - b.vz * back,
+                    s.x, s.y + s.height * 0.7f, s.z)) continue;
+            damage(s, Math.round(55 * (1f - d / Bolt.SPLASH * 0.6f)), player, false);
+            hit = true;
+        }
+        if (hit) shotsHit++;
+    }
+
+    private void launchBolt() {
+        float cp = (float) Math.cos(player.pitch);
+        float fx = (float) -Math.sin(player.yaw) * cp, fy = (float) Math.sin(player.pitch);
+        float fz = (float) -Math.cos(player.yaw) * cp;
+        float ox = player.x, oy = player.eyeY(), oz = player.z;
+        // El proyectil sale del cañón pero converge donde marca la mira.
+        float aim = arena.raycast(ox, oy, oz, fx, fy, fz, 60f);
+        for (Soldier s : soldiers) {
+            if (s.team == player.team) continue;
+            float d = s.rayHit(ox, oy, oz, fx, fy, fz);
+            if (d >= 0 && d < aim) aim = d;
+        }
+        float tx = ox + fx * aim, ty = oy + fy * aim, tz = oz + fz * aim;
+        float side = aiming ? 0f : 0.18f;
+        float sx = ox + fx * 0.5f + (float) Math.cos(player.yaw) * side;
+        float sy = oy + fy * 0.5f - 0.12f;
+        float sz = oz + fz * 0.5f - (float) Math.sin(player.yaw) * side;
+        if (aim < 1.2f || !arena.lineOfSight(ox, oy, oz, sx, sy, sz)) { sx = ox; sy = oy; sz = oz; }
+        float dx = tx - sx, dy = ty - sy, dz = tz - sz;
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 0.01f) { dx = fx; dy = fy; dz = fz; len = 1; }
+        for (Bolt b : bolts) {
+            if (b.active) continue;
+            b.active = true;
+            b.x = sx; b.y = sy; b.z = sz;
+            b.vx = dx / len * Bolt.SPEED; b.vy = dy / len * Bolt.SPEED; b.vz = dz / len * Bolt.SPEED;
+            b.life = 2f;
+            return;
+        }
     }
 
     private void updateLife(Soldier s, float dt) {
@@ -195,13 +300,19 @@ public final class Game {
         player.update(frame, dt, look, speedScale, arena);
         if ((int) (player.stride / 2.1f) != (int) (strideBefore / 2.1f)) sounds.push(SoundQueue.STEP, 0.45f);
 
-        if (frame.swap) arsenal.swap();
+        if (frame.swap) {
+            arsenal.swap();
+            swapTime = 0.35f;
+            sounds.push(SoundQueue.SWAP, 0.7f);
+        }
         Weapon w = arsenal.current();
         boolean wasReloading = w.isReloading();
         if (frame.reload) w.startReload();
         boolean assisted = config.autoFire && enemyInSight();
         if (arsenal.update(dt, frame.fire || assisted, assisted)) shoot();
-        if (!wasReloading && arsenal.current().isReloading()) sounds.push(SoundQueue.RELOAD, 0.7f);
+        if (!wasReloading && arsenal.current().isReloading()) {
+            sounds.push(arsenal.current().type == WeaponType.WINGS ? SoundQueue.RELOAD_WINGS : SoundQueue.RELOAD, 0.8f);
+        }
 
         if (frame.grenade && grenadeCount > 0 && throwGrenade(player, player.yaw, player.pitch, 14f)) {
             grenadeCount--;
@@ -241,6 +352,10 @@ public final class Game {
         player.reveal = 1.5f;
         player.protection = 0;
         sounds.push(type.sound, 0.8f);
+        if (type == WeaponType.WINGS) {
+            launchBolt();
+            return;
+        }
 
         float spread = type.spread;
         if (aiming) spread *= type == WeaponType.SNIPER ? 0.02f : type == WeaponType.SHOTGUN ? 0.65f : 0.3f;
@@ -314,8 +429,9 @@ public final class Game {
 
     private void explode(float x, float y, float z, float radius, int power, Soldier owner) {
         int amount = config.quality.particlesPerImpact;
-        particles.burst(x, y, z, amount * 5, 1f, 0.55f, 0.1f);
-        particles.burst(x, y + 0.5f, z, amount * 3, 0.3f, 0.3f, 0.3f);
+        particles.fire(x, y, z, amount * 3, 0.7f, 1f, 0.55f, 0.12f);
+        particles.smoke(x, y + 0.3f, z, amount + 4, 0.55f);
+        particles.burst(x, y, z, amount * 4, 0.35f, 0.3f, 0.25f);
         float pd = (float) Math.hypot(x - player.x, z - player.z);
         sounds.push(SoundQueue.EXPLOSION, 1f / (1f + pd * 0.05f));
         shake = Math.max(shake, Math.max(0, 1f - pd / 14f));

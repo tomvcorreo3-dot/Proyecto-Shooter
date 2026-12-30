@@ -2,10 +2,13 @@ package com.vertex.shooter.systems;
 
 import java.util.Random;
 
-/** Pool fijo de partículas y trazadoras: no asigna memoria durante la partida. */
+/** Pool fijo de efectos: no asigna memoria durante la partida. */
 public final class Particles {
+    public static final int DEBRIS = 0, TRACER = 1, SMOKE = 2, FIRE = 3;
+
     public static final class P {
-        public boolean active, tracer;
+        public boolean active;
+        public int kind;
         public float x, y, z, vx, vy, vz, life, maxLife, size, length, yaw, pitch, r, g, b;
     }
 
@@ -18,24 +21,51 @@ public final class Particles {
     }
 
     /** Devuelve el siguiente hueco; si el pool está lleno recicla el más antiguo. */
-    private P obtain() {
+    private P obtain(int kind, float x, float y, float z, float r, float g, float b) {
         P p = pool[next];
         next = (next + 1) % pool.length;
         p.active = true;
-        p.tracer = false;
+        p.kind = kind;
+        p.x = x; p.y = y; p.z = z;
+        p.r = r; p.g = g; p.b = b;
         return p;
     }
 
+    private float spread(float v) { return (random.nextFloat() * 2 - 1) * v; }
+
+    /** Esquirlas que caen. */
     public void burst(float x, float y, float z, int count, float r, float g, float b) {
         for (int i = 0; i < count; i++) {
-            P p = obtain();
-            p.x = x; p.y = y; p.z = z;
-            p.vx = random.nextFloat() * 4 - 2;
+            P p = obtain(DEBRIS, x, y, z, r, g, b);
+            p.vx = spread(2.2f);
             p.vy = random.nextFloat() * 3;
-            p.vz = random.nextFloat() * 4 - 2;
-            p.life = p.maxLife = 0.25f + random.nextFloat() * 0.3f;
-            p.size = 0.04f + random.nextFloat() * 0.05f;
-            p.r = r; p.g = g; p.b = b;
+            p.vz = spread(2.2f);
+            p.life = p.maxLife = 0.25f + random.nextFloat() * 0.35f;
+            p.size = 0.03f + random.nextFloat() * 0.05f;
+        }
+    }
+
+    public void smoke(float x, float y, float z, int count, float size) {
+        for (int i = 0; i < count; i++) {
+            float tone = 0.35f + random.nextFloat() * 0.3f;
+            P p = obtain(SMOKE, x + spread(size), y + spread(size * 0.5f), z + spread(size), tone, tone, tone);
+            p.vx = spread(0.8f);
+            p.vy = 0.5f + random.nextFloat() * 0.9f;
+            p.vz = spread(0.8f);
+            p.life = p.maxLife = 0.7f + random.nextFloat() * 0.8f;
+            p.size = size * (0.8f + random.nextFloat() * 0.7f);
+        }
+    }
+
+    /** Llamaradas y destellos luminosos. */
+    public void fire(float x, float y, float z, int count, float size, float r, float g, float b) {
+        for (int i = 0; i < count; i++) {
+            P p = obtain(FIRE, x + spread(size * 0.5f), y + spread(size * 0.5f), z + spread(size * 0.5f), r, g, b);
+            p.vx = spread(3f);
+            p.vy = spread(3f);
+            p.vz = spread(3f);
+            p.life = p.maxLife = 0.15f + random.nextFloat() * 0.25f;
+            p.size = size * (0.6f + random.nextFloat() * 0.8f);
         }
     }
 
@@ -44,16 +74,13 @@ public final class Particles {
         float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
         float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 0.1f) return;
-        P p = obtain();
-        p.tracer = true;
-        p.x = (x0 + x1) / 2; p.y = (y0 + y1) / 2; p.z = (z0 + z1) / 2;
+        P p = obtain(TRACER, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, r, g, b);
         p.vx = p.vy = p.vz = 0;
         p.yaw = (float) Math.atan2(-dx, -dz);
         p.pitch = (float) Math.asin(dy / len);
         p.length = len;
         p.size = 0.02f;
         p.life = p.maxLife = 0.06f;
-        p.r = r; p.g = g; p.b = b;
     }
 
     public void update(float dt) {
@@ -61,8 +88,9 @@ public final class Particles {
             if (!p.active) continue;
             p.life -= dt;
             if (p.life <= 0) { p.active = false; continue; }
-            if (p.tracer) continue;
-            p.vy -= 9f * dt;
+            if (p.kind == TRACER) continue;
+            if (p.kind == DEBRIS) p.vy -= 9f * dt;
+            else { float drag = 1f - Math.min(1f, dt * 2f); p.vx *= drag; p.vz *= drag; }
             p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
             if (p.y < 0.02f) { p.y = 0.02f; p.vy = 0; }
         }

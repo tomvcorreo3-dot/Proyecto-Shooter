@@ -2,14 +2,18 @@ package com.vertex.shooter.physics;
 
 /** Caja alineada a los ejes (AABB). Sirve de geometría visible y de colisión. */
 public final class Box {
-    public final float minX, minY, minZ, maxX, maxY, maxZ;
-    public final float r, g, b;
+    /** Aspecto con el que se dibuja; no afecta a las colisiones. */
+    public static final int BOUNDARY = 0, BRICK = 1, PILLAR = 2, SANDBAGS = 3, CRATE = 4,
+            CONTAINER = 5, BARREL = 6;
 
-    public Box(float cx, float cy, float cz, float sx, float sy, float sz, float r, float g, float b) {
+    public final float minX, minY, minZ, maxX, maxY, maxZ;
+    public final int kind;
+
+    public Box(float cx, float cy, float cz, float sx, float sy, float sz, int kind) {
         minX = cx - sx / 2; maxX = cx + sx / 2;
         minY = cy - sy / 2; maxY = cy + sy / 2;
         minZ = cz - sz / 2; maxZ = cz + sz / 2;
-        this.r = r; this.g = g; this.b = b;
+        this.kind = kind;
     }
 
     /**

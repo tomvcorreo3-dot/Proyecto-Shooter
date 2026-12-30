@@ -16,29 +16,32 @@ public final class Arena {
 
     public Arena() {
         float h = 4f, t = 1f, span = HALF * 2 + t * 2;
-        add(0, h / 2, -HALF - t / 2, span, h, t, 0.32f, 0.36f, 0.44f);
-        add(0, h / 2, HALF + t / 2, span, h, t, 0.32f, 0.36f, 0.44f);
-        add(-HALF - t / 2, h / 2, 0, t, h, HALF * 2, 0.28f, 0.33f, 0.40f);
-        add(HALF + t / 2, h / 2, 0, t, h, HALF * 2, 0.28f, 0.33f, 0.40f);
+        add(0, h / 2, -HALF - t / 2, span, h, t, Box.BOUNDARY);
+        add(0, h / 2, HALF + t / 2, span, h, t, Box.BOUNDARY);
+        add(-HALF - t / 2, h / 2, 0, t, h, HALF * 2, Box.BOUNDARY);
+        add(HALF + t / 2, h / 2, 0, t, h, HALF * 2, Box.BOUNDARY);
 
         // Centro
-        add(0, 1.3f, 0, 6f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
-        add(-10, 1.3f, 0, 1f, 2.6f, 6f, 0.55f, 0.30f, 0.22f);
-        add(10, 1.3f, 0, 1f, 2.6f, 6f, 0.55f, 0.30f, 0.22f);
+        add(0, 1.3f, 0, 6f, 2.6f, 1f, Box.BRICK);
+        add(-10, 1.3f, 0, 1f, 2.6f, 6f, Box.CONTAINER);
+        add(10, 1.3f, 0, 1f, 2.6f, 6f, Box.CONTAINER);
 
         for (int s = -1; s <= 1; s += 2) {
-            add(-5, 1.5f, s * 7, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
-            add(5, 1.5f, s * 7, 2f, 3f, 2f, 0.42f, 0.44f, 0.50f);
-            add(0, 1.0f, s * 12, 6f, 2f, 1f, 0.36f, 0.45f, 0.34f);
-            add(-13, 1.3f, s * 9, 5f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
-            add(13, 1.3f, s * 9, 5f, 2.6f, 1f, 0.55f, 0.30f, 0.22f);
+            add(-5, 1.5f, s * 7, 2f, 3f, 2f, Box.PILLAR);
+            add(5, 1.5f, s * 7, 2f, 3f, 2f, Box.PILLAR);
+            add(0, 1.0f, s * 12, 6f, 2f, 1f, Box.SANDBAGS);
+            add(-13, 1.3f, s * 9, 5f, 2.6f, 1f, Box.BRICK);
+            add(13, 1.3f, s * 9, 5f, 2.6f, 1f, Box.BRICK);
             float[][] crates = {{-3, 3.5f}, {8, 3}, {-16, 4}, {10, 14}, {-10, 14}};
-            for (float[] c : crates) add(c[0], 0.45f, s * c[1], 1.4f, 0.9f, 1.4f, 0.62f, 0.48f, 0.22f);
+            for (float[] c : crates) add(c[0], 0.45f, s * c[1], 1.4f, 0.9f, 1.4f, Box.CRATE);
+            add(-19.3f, 0.55f, s * 19.3f, 0.8f, 1.1f, 0.8f, Box.BARREL);
+            add(19.3f, 0.55f, s * 19.3f, 0.8f, 1.1f, 0.8f, Box.BARREL);
+            add(s * 19.3f, 0.55f, 0, 0.8f, 1.1f, 0.8f, Box.BARREL);
         }
     }
 
-    private void add(float cx, float cy, float cz, float sx, float sy, float sz, float r, float g, float b) {
-        boxes.add(new Box(cx, cy, cz, sx, sy, sz, r, g, b));
+    private void add(float cx, float cy, float cz, float sx, float sy, float sz, int kind) {
+        boxes.add(new Box(cx, cy, cz, sx, sy, sz, kind));
     }
 
     public boolean inside(float x, float y, float z) {

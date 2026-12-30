@@ -1,206 +1,293 @@
 package com.vertex.shooter.graphics;
 
 import android.opengl.GLES30;
-import android.opengl.Matrix;
-import com.vertex.shooter.combat.Soldier;
-import com.vertex.shooter.levels.Arena;
-import com.vertex.shooter.optimization.Frustum;
 import com.vertex.shooter.optimization.QualityProfile;
-import com.vertex.shooter.physics.Box;
-import com.vertex.shooter.player.Player;
 import com.vertex.shooter.systems.Game;
-import com.vertex.shooter.systems.GameMode;
-import com.vertex.shooter.systems.Particles;
-import com.vertex.shooter.systems.Zone;
-import com.vertex.shooter.weapons.Grenade;
-import com.vertex.shooter.weapons.WeaponType;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 
-/** Dibuja el mundo, el enemigo, los efectos y el arma en primera persona. */
+/** Sube mallas y texturas a la GPU y dibuja lo que describe {@link Scene}. */
 public final class SceneRenderer {
-    private final CubeBatch batch = new CubeBatch();
-    private final Frustum frustum = new Frustum();
-    private final float[] proj = new float[16], view = new float[16], viewProj = new float[16];
-    private float aspect = 16f / 9f;
+    private static final int SHADOW_SIZE = 2048;
+
+    private final Mesh wings;
+    private final Scene scene = new Scene();
+    private Mesh[] meshes;
+    private byte[][] texturePixels;
+    private final int[] vao = new int[Scene.MESHES], instanceVbo = new int[Scene.MESHES],
+            vertexCount = new int[Scene.MESHES];
+    private int program, skyProgram, depthProgram, textures, shadowMap, skyVao;
+    private FloatBuffer scratch = direct(Scene.INSTANCE * 64);
+    private int width = 1, height = 1;
+    private boolean shadows;
+    private final Mat4 light = Shaders.lightMatrix();
+
+    private int uViewProj, uLight, uMode, uUseShadow, uFog, uSpecular, uOcclusion, uSun, uEye,
+            uFlashPos, uFlashColor, uSkyRight, uSkyUp, uSkyForward, uSkySun, uSkyTime;
 
     public int visibleObjects, drawCalls;
 
-    public void create() {
-        batch.create();
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+    public SceneRenderer(Mesh wings) { this.wings = wings; }
+
+    /** Se llama cada vez que Android crea un contexto OpenGL nuevo. */
+    public void create(Game game) {
+        if (meshes == null) {
+            meshes = Scene.buildMeshes(game.arena, wings);
+            texturePixels = new byte[Textures.COUNT][];
+            for (int i = 0; i < Textures.COUNT; i++) texturePixels[i] = Textures.make(i);
+        }
+        program = link(Shaders.VERTEX, Shaders.FRAGMENT);
+        skyProgram = link(Shaders.SKY_VERTEX, Shaders.SKY_FRAGMENT);
+        depthProgram = link(Shaders.DEPTH_VERTEX, Shaders.DEPTH_FRAGMENT);
+        uViewProj = location(program, "uViewProj");
+        uLight = location(program, "uLightViewProj");
+        uMode = location(program, "uMode");
+        uUseShadow = location(program, "uUseShadow");
+        uFog = location(program, "uFog");
+        uSpecular = location(program, "uSpecular");
+        uOcclusion = location(program, "uOcclusion");
+        uSun = location(program, "uSun");
+        uEye = location(program, "uEye");
+        uFlashPos = location(program, "uFlashPos");
+        uFlashColor = location(program, "uFlashColor");
+        uSkyRight = location(skyProgram, "uRight");
+        uSkyUp = location(skyProgram, "uUp");
+        uSkyForward = location(skyProgram, "uForward");
+        uSkySun = location(skyProgram, "uSun");
+        uSkyTime = location(skyProgram, "uTime");
+        GLES30.glUseProgram(program);
+        GLES30.glUniform1i(location(program, "uTextures"), 0);
+        GLES30.glUniform1i(location(program, "uShadowMap"), 1);
+
+        uploadMeshes();
+        uploadTextures();
+        int[] id = new int[1];
+        GLES30.glGenVertexArrays(1, id, 0);
+        skyVao = id[0];
+        shadows = createShadowMap();
         GLES30.glEnable(GLES30.GL_CULL_FACE);
-        GLES30.glClearColor(0.09f, 0.12f, 0.18f, 1f);
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL);
     }
 
     public void resize(int w, int h) {
-        aspect = w / (float) h;
-        GLES30.glViewport(0, 0, w, h);
+        width = w;
+        height = h;
+    }
+
+    private void uploadMeshes() {
+        int[] ids = new int[2];
+        for (int i = 0; i < Scene.MESHES; i++) {
+            Mesh mesh = meshes[i];
+            vertexCount[i] = mesh.vertices;
+            GLES30.glGenVertexArrays(1, ids, 0);
+            vao[i] = ids[0];
+            GLES30.glBindVertexArray(vao[i]);
+            GLES30.glGenBuffers(2, ids, 0);
+            int floats = mesh.vertices * Mesh.STRIDE;
+            FloatBuffer data = direct(floats);
+            data.put(mesh.data, 0, floats).position(0);
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, ids[0]);
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, floats * 4, data, GLES30.GL_STATIC_DRAW);
+            int stride = Mesh.STRIDE * 4;
+            attribute(0, 3, stride, 0, 0);
+            attribute(1, 3, stride, 12, 0);
+            attribute(2, 2, stride, 24, 0);
+            attribute(3, 3, stride, 32, 0);
+            attribute(4, 3, stride, 44, 0);
+            instanceVbo[i] = ids[1];
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo[i]);
+            int instance = Scene.INSTANCE * 4;
+            for (int column = 0; column < 4; column++) attribute(5 + column, 4, instance, column * 16, 1);
+            attribute(9, 4, instance, 64, 1);
+        }
+        GLES30.glBindVertexArray(0);
+    }
+
+    private static void attribute(int index, int size, int stride, int offset, int divisor) {
+        GLES30.glEnableVertexAttribArray(index);
+        GLES30.glVertexAttribPointer(index, size, GLES30.GL_FLOAT, false, stride, offset);
+        GLES30.glVertexAttribDivisor(index, divisor);
+    }
+
+    private void uploadTextures() {
+        int[] id = new int[1];
+        GLES30.glGenTextures(1, id, 0);
+        textures = id[0];
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, textures);
+        int s = Textures.SIZE;
+        GLES30.glTexImage3D(GLES30.GL_TEXTURE_2D_ARRAY, 0, GLES30.GL_RGBA8, s, s, Textures.COUNT, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+        ByteBuffer pixels = ByteBuffer.allocateDirect(s * s * 4);
+        for (int i = 0; i < Textures.COUNT; i++) {
+            pixels.position(0);
+            pixels.put(texturePixels[i]).position(0);
+            GLES30.glTexSubImage3D(GLES30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, s, s, 1,
+                    GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels);
+        }
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D_ARRAY);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT);
+    }
+
+    /** El escenario no se mueve: sus sombras se calculan una sola vez. */
+    private boolean createShadowMap() {
+        int[] id = new int[1];
+        GLES30.glGenTextures(1, id, 0);
+        shadowMap = id[0];
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMap);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0,
+                GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL);
+
+        GLES30.glGenFramebuffers(1, id, 0);
+        int fbo = id[0];
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo);
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT,
+                GLES30.GL_TEXTURE_2D, shadowMap, 0);
+        GLES30.glDrawBuffers(1, new int[]{GLES30.GL_NONE}, 0);
+        GLES30.glReadBuffer(GLES30.GL_NONE);
+        boolean ok = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE;
+        if (ok) {
+            GLES30.glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+            GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT);
+            GLES30.glUseProgram(depthProgram);
+            GLES30.glUniformMatrix4fv(location(depthProgram, "uViewProj"), 1, false, light.m, 0);
+            Scene.Batch world = new Scene.Batch();
+            world.count = 1;
+            System.arraycopy(new Mat4().m, 0, world.data, 0, 16);
+            draw(Scene.WORLD, world);
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        GLES30.glDeleteFramebuffers(1, id, 0);
+        return ok;
     }
 
     public void draw(Game game) {
-        Player p = game.player;
         QualityProfile q = game.config.quality;
-        batch.resetStats();
+        scene.compose(game, width / (float) height);
+        drawCalls = 0;
+        visibleObjects = 0;
+
+        GLES30.glViewport(0, 0, width, height);
+        GLES30.glDepthMask(true);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
-        batch.use();
 
-        // En horizontal basta un campo vertical moderado; al apuntar se cierra.
-        float fov = game.aiming ? game.arsenal.current().type.aimFov : p.sprinting ? 66f : 60f;
-        Matrix.perspectiveM(proj, 0, fov, aspect, 0.05f, 90f);
-        Matrix.setIdentityM(view, 0);
-        // Sacudida por explosiones e inclinación al deslizarse.
-        float wobble = game.shake * (float) Math.sin(game.timeLeft * 60f) * 2.5f;
-        Matrix.rotateM(view, 0, wobble + (p.slide > 0 ? -4f : 0f), 0, 0, 1);
-        Matrix.rotateM(view, 0, (float) Math.toDegrees(-p.pitch), 1, 0, 0);
-        Matrix.rotateM(view, 0, (float) Math.toDegrees(-p.yaw), 0, 1, 0);
-        float eye = p.alive() ? p.eyeY() : Math.max(0.35f, p.eyeY() - p.deathTime * 2.5f);
-        Matrix.translateM(view, 0, -p.x, -eye, -p.z);
-        Matrix.multiplyMM(viewProj, 0, proj, 0, view, 0);
-        frustum.set(viewProj);
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDisable(GLES30.GL_BLEND);
+        GLES30.glDisable(GLES30.GL_CULL_FACE);
+        GLES30.glUseProgram(skyProgram);
+        GLES30.glUniform3fv(uSkyRight, 1, scene.right, 0);
+        GLES30.glUniform3fv(uSkyUp, 1, scene.up, 0);
+        GLES30.glUniform3fv(uSkyForward, 1, scene.forward, 0);
+        GLES30.glUniform3fv(uSkySun, 1, Shaders.SUN, 0);
+        GLES30.glUniform1f(uSkyTime, game.clock);
+        GLES30.glBindVertexArray(skyVao);
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
 
-        float fx = p.x - (float) Math.sin(p.yaw), fz = p.z - (float) Math.cos(p.yaw);
-        GLES30.glUniformMatrix4fv(batch.uViewProj, 1, false, viewProj, 0);
-        GLES30.glUniform3f(batch.uEye, p.x, p.eyeY(), p.z);
-        GLES30.glUniform3f(batch.uFlashPos, fx, p.eyeY(), fz);
-        GLES30.glUniform1f(batch.uFlash, game.muzzleFlash > 0 ? 1.2f : 0f);
-        GLES30.glUniform1f(batch.uFog, q.fog ? 1f : 0f);
-        GLES30.glUniform1f(batch.uSpecular, q.specular ? 1f : 0f);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+        GLES30.glEnable(GLES30.GL_CULL_FACE);
+        GLES30.glUseProgram(program);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, textures);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMap);
+        GLES30.glUniformMatrix4fv(uViewProj, 1, false, scene.viewProj.m, 0);
+        GLES30.glUniformMatrix4fv(uLight, 1, false, light.m, 0);
+        GLES30.glUniform1f(uUseShadow, shadows && q.shadows ? 1 : 0);
+        GLES30.glUniform1f(uFog, q.fog ? 1 : 0);
+        GLES30.glUniform1f(uSpecular, q.specular ? 1 : 0);
+        GLES30.glUniform1f(uOcclusion, 1);
+        GLES30.glUniform3fv(uSun, 1, Shaders.SUN, 0);
+        GLES30.glUniform3fv(uEye, 1, scene.eye, 0);
+        GLES30.glUniform3fv(uFlashPos, 1, scene.flashPos, 0);
+        GLES30.glUniform3fv(uFlashColor, 1, scene.flashColor, 0);
 
-        // Suelo
-        batch.add(0, -0.25f, 0, Arena.HALF * 2, 0.5f, Arena.HALF * 2, 0, 0, 0.20f, 0.23f, 0.28f, 0);
-        for (int i = 0; i < game.arena.boxes.size(); i++) {
-            Box b = game.arena.boxes.get(i);
-            float sx = b.maxX - b.minX, sy = b.maxY - b.minY, sz = b.maxZ - b.minZ;
-            float cx = b.minX + sx / 2, cy = b.minY + sy / 2, cz = b.minZ + sz / 2;
-            float radius = 0.5f * (float) Math.sqrt(sx * sx + sy * sy + sz * sz);
-            if (!frustum.sphereVisible(cx, cy, cz, radius)) continue;
-            batch.add(cx, cy, cz, sx, sy, sz, 0, 0, b.r, b.g, b.b, 0);
-            if (q.blobShadows && sx < 10 && sz < 10) {
-                batch.add(cx + 0.25f, 0.005f, cz + 0.2f, sx + 0.3f, 0.01f, sz + 0.3f, 0, 0,
-                        0.08f, 0.09f, 0.12f, 1);
-            }
-        }
+        pass(Scene.SOLID, 0);
+        transparent(Scene.ALPHA, Scene.GLOW);
 
-        if (game.mode == GameMode.ZONES) {
-            for (Zone z : game.zones) drawZone(z);
-        }
-        for (Soldier s : game.soldiers) if (s != p) drawSoldier(s, p, q);
-        for (Grenade g : game.grenades) {
-            if (!g.active) continue;
-            boolean blink = ((int) (g.fuse * 10) & 1) == 0;
-            batch.add(g.x, g.y, g.z, 0.18f, 0.22f, 0.18f, g.fuse * 9, g.fuse * 7,
-                    blink ? 1f : 0.2f, blink ? 0.3f : 0.35f, 0.15f, 1);
-        }
-        for (Game.Strike s : game.strikes) {
-            if (!s.active) continue;
-            batch.add(s.x, 0.03f, s.z, 2.4f, 0.02f, 2.4f, s.timer * 4, 0, 0.9f, 0.15f, 0.1f, 1);
-            batch.add(s.x, 0.5f + s.timer * 14f, s.z, 0.25f, 0.9f, 0.25f, 0, 0, 0.15f, 0.15f, 0.17f, 0);
-        }
-
-        for (Particles.P part : game.particles.pool) {
-            if (!part.active) continue;
-            float radius = part.tracer ? part.length / 2 : part.size;
-            if (!frustum.sphereVisible(part.x, part.y, part.z, radius)) continue;
-            if (part.tracer) {
-                batch.add(part.x, part.y, part.z, part.size, part.size, part.length,
-                        part.yaw, part.pitch, part.r, part.g, part.b, 1);
-            } else {
-                float s = part.size * (part.life / part.maxLife);
-                batch.add(part.x, part.y, part.z, s, s, s, 0, 0, part.r, part.g, part.b, 1);
-            }
-        }
-        batch.flush();
-        visibleObjects = batch.instances;
-
-        drawViewModel(game);
-        visibleObjects = batch.instances;
-        drawCalls = batch.drawCalls;
-    }
-
-    private void drawZone(Zone z) {
-        float r = z.owner == 0 ? 0.2f : z.owner == 1 ? 0.85f : 0.55f;
-        float g = z.owner == 0 ? 0.5f : z.owner == 1 ? 0.2f : 0.58f;
-        float b = z.owner == 0 ? 0.95f : z.owner == 1 ? 0.18f : 0.62f;
-        // Marco en el suelo y cuatro postes, visibles desde lejos.
-        float d = Zone.RADIUS * 0.8f;
-        for (int i = -1; i <= 1; i += 2) {
-            batch.add(z.x, 0.02f, z.z + i * d, d * 2, 0.02f, 0.18f, 0, 0, r, g, b, 1);
-            batch.add(z.x + i * d, 0.02f, z.z, 0.18f, 0.02f, d * 2, 0, 0, r, g, b, 1);
-            for (int j = -1; j <= 1; j += 2) {
-                batch.add(z.x + i * d, 2.1f, z.z + j * d, 0.1f, 4.2f, 0.1f, 0, 0, r, g, b, 1);
-            }
-        }
-    }
-
-    private void drawSoldier(Soldier e, Player p, QualityProfile q) {
-        if (!frustum.sphereVisible(e.x, e.y + 1f, e.z, 1.4f)) return;
-        if (!e.alive() && e.deathTime > 1.5f) return;
-        float flash = e.hitFlash > 0 ? 1f : 0f;
-        float sink = e.alive() ? 0 : Math.min(1.7f, e.deathTime * 1.7f);
-        boolean ally = e.team == Soldier.ALLY;
-        float r = ally ? 0.12f : 0.75f, g = ally ? 0.42f : 0.16f, b = ally ? 0.85f : 0.14f;
-        if (flash > 0) { r = 1f; g = 0.9f; b = 0.9f; }
-        if (q.blobShadows) batch.add(e.x, 0.006f, e.z, 0.8f, 0.01f, 0.8f, e.yaw, 0, 0.07f, 0.08f, 0.1f, 1);
-
-        float dist2 = (e.x - p.x) * (e.x - p.x) + (e.z - p.z) * (e.z - p.z);
-        part(e, 0, 1.12f - sink, 0, 0.56f, 0.64f, 0.32f, 0, r, g, b, flash);       // torso
-        part(e, 0, 1.60f - sink, 0, 0.30f, 0.30f, 0.30f, 0, 0.85f, 0.65f, 0.5f, flash); // cabeza
-        part(e, 0, 1.75f - sink, 0, 0.36f, 0.12f, 0.38f, 0, r * 0.5f, g * 0.5f, b * 0.5f, flash); // casco
-        float swing = (float) Math.sin(e.walkPhase) * 0.5f;
-        part(e, -0.16f, 0.40f - sink, 0, 0.21f, 0.80f, 0.23f, swing, 0.18f, 0.2f, 0.26f, 0);
-        part(e, 0.16f, 0.40f - sink, 0, 0.21f, 0.80f, 0.23f, -swing, 0.18f, 0.2f, 0.26f, 0);
-        if (ally && e.alive()) part(e, 0, 2.12f, 0, 0.14f, 0.14f, 0.14f, 0.8f, 0.3f, 0.75f, 1f, 1); // marca aliada
-        if (dist2 > 24f * 24f) return; // LOD: de lejos se omiten brazos y arma
-        part(e, -0.37f, 1.15f - sink, 0, 0.15f, 0.58f, 0.17f, -swing * 0.5f, r, g, b, flash);
-        part(e, 0.37f, 1.20f - sink, -0.18f, 0.15f, 0.17f, 0.52f, 0, r, g, b, flash);
-        part(e, 0.32f, 1.20f - sink, -0.55f, 0.08f, 0.11f, 0.55f, 0, 0.08f, 0.08f, 0.09f, 0);
-    }
-
-    /** Pieza en coordenadas locales del enemigo (frente = -Z). */
-    private void part(Soldier e, float lx, float ly, float lz, float sx, float sy, float sz,
-                      float pitch, float r, float g, float b, float emissive) {
-        float c = (float) Math.cos(e.yaw), s = (float) Math.sin(e.yaw);
-        float x = e.x + lx * c + lz * s, z = e.z - lx * s + lz * c;
-        batch.add(x, e.y + ly, z, sx, sy, sz, e.yaw, pitch, r, g, b, emissive);
-    }
-
-    private void drawViewModel(Game game) {
-        // Espacio de cámara: se limpia la profundidad para que el arma no atraviese muros.
+        // Arma: espacio de cámara, con la profundidad limpia para que no atraviese muros.
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT);
-        Matrix.perspectiveM(proj, 0, 60f, aspect, 0.02f, 10f);
-        GLES30.glUniformMatrix4fv(batch.uViewProj, 1, false, proj, 0);
-        GLES30.glUniform3f(batch.uEye, 0, 0, 0);
-        GLES30.glUniform3f(batch.uFlashPos, 0, 0, -1f);
-        GLES30.glUniform1f(batch.uFog, 0);
+        GLES30.glUniformMatrix4fv(uViewProj, 1, false, scene.viewModelProj.m, 0);
+        GLES30.glUniform1f(uUseShadow, 0);
+        GLES30.glUniform1f(uFog, 0);
+        GLES30.glUniform1f(uOcclusion, 0);
+        GLES30.glUniform3fv(uSun, 1, Shaders.VIEW_SUN, 0);
+        GLES30.glUniform3f(uEye, 0, 0, 0);
+        boolean flash = game.muzzleFlash > 0;
+        GLES30.glUniform3f(uFlashPos, 0.1f, -0.05f, -0.9f);
+        if (!flash) GLES30.glUniform3f(uFlashColor, 0, 0, 0);
+        pass(Scene.VIEW, 0);
+        transparent(-1, Scene.VIEW_GLOW);
+        GLES30.glBindVertexArray(0);
+    }
 
-        WeaponType type = game.arsenal.current().type;
-        // Con la mira telescópica o al caer no se ve el arma.
-        if (!game.player.alive() || (game.aiming && type == WeaponType.SNIPER)) return;
-        float len, thick = 0.07f;
-        switch (type) {
-            case SMG: len = 0.30f; break;
-            case SHOTGUN: len = 0.46f; thick = 0.095f; break;
-            case SNIPER: len = 0.55f; break;
-            case PISTOL: len = 0.20f; thick = 0.055f; break;
-            default: len = 0.42f;
+    private void transparent(int alpha, int glow) {
+        GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glDepthMask(false);
+        if (alpha >= 0) {
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+            pass(alpha, 1);
         }
-        float bob = game.player.grounded ? (float) Math.sin(game.player.stride * 3f) * 0.008f : 0;
-        float x = game.aiming ? 0f : 0.24f;
-        float y = (game.aiming ? -0.13f : -0.22f) + (game.aiming ? 0 : bob);
-        float z = -0.55f + game.recoil * 0.04f;
-        float tilt = game.recoil * 0.06f;
-        if (game.arsenal.current().isReloading()) { y -= 0.08f; tilt = -0.6f; }
-        if (game.player.sprinting) tilt = -0.35f;
-        batch.add(x, y, z, thick, 0.09f, len, 0, tilt, 0.16f, 0.17f, 0.2f, 0);
-        batch.add(x, y + 0.015f, z - len * 0.7f, thick / 2, thick / 2, len * 0.6f, 0, tilt, 0.09f, 0.09f, 0.1f, 0);
-        batch.add(x, y - 0.09f, z + len * 0.25f, 0.05f, 0.12f, 0.06f, 0, tilt - 0.25f, 0.24f, 0.2f, 0.17f, 0);
-        batch.add(x, y + 0.065f, z, 0.012f, 0.03f, 0.012f, 0, tilt, 0.2f, 1f, 0.5f, 1);
-        if (type == WeaponType.RIFLE) batch.add(x, y - 0.1f, z - 0.06f, 0.045f, 0.14f, 0.08f, 0, tilt + 0.2f, 0.22f, 0.24f, 0.27f, 0);
-        if (type == WeaponType.SMG) batch.add(x, y - 0.11f, z - 0.04f, 0.04f, 0.18f, 0.05f, 0, tilt, 0.25f, 0.27f, 0.3f, 0);
-        if (type == WeaponType.SHOTGUN) batch.add(x, y - 0.06f, z - len * 0.55f, 0.075f, 0.05f, 0.16f, 0, tilt, 0.45f, 0.28f, 0.14f, 0);
-        if (type == WeaponType.SNIPER) batch.add(x, y + 0.095f, z + 0.02f, 0.045f, 0.045f, 0.22f, 0, tilt, 0.05f, 0.05f, 0.06f, 0);
-        if (game.muzzleFlash > 0) {
-            batch.add(x, y + 0.015f, z - len * 1.05f, 0.08f, 0.08f, 0.08f, 0.7f, 0.7f, 1f, 0.8f, 0.3f, 1);
-        }
-        batch.flush();
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE);
+        pass(glow, 2);
+        GLES30.glDepthMask(true);
+        GLES30.glDisable(GLES30.GL_BLEND);
+    }
+
+    private void pass(int pass, int mode) {
+        GLES30.glUniform1i(uMode, mode);
+        for (int i = 0; i < Scene.MESHES; i++) draw(i, scene.batches[pass][i]);
+    }
+
+    private void draw(int mesh, Scene.Batch batch) {
+        if (batch.count == 0) return;
+        int floats = batch.count * Scene.INSTANCE;
+        if (scratch.capacity() < floats) scratch = direct(floats * 2);
+        scratch.position(0);
+        scratch.put(batch.data, 0, floats).position(0);
+        GLES30.glBindVertexArray(vao[mesh]);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo[mesh]);
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, floats * 4, scratch, GLES30.GL_STREAM_DRAW);
+        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, vertexCount[mesh], batch.count);
+        drawCalls++;
+        visibleObjects += batch.count;
+    }
+
+    private static FloatBuffer direct(int floats) {
+        return ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    }
+
+    private static int location(int program, String name) { return GLES30.glGetUniformLocation(program, name); }
+
+    private static int link(String vs, String fs) {
+        int program = GLES30.glCreateProgram();
+        GLES30.glAttachShader(program, compile(GLES30.GL_VERTEX_SHADER, vs));
+        GLES30.glAttachShader(program, compile(GLES30.GL_FRAGMENT_SHADER, fs));
+        GLES30.glLinkProgram(program);
+        int[] ok = new int[1];
+        GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) throw new IllegalStateException("Enlace: " + GLES30.glGetProgramInfoLog(program));
+        return program;
+    }
+
+    private static int compile(int type, String source) {
+        int shader = GLES30.glCreateShader(type);
+        GLES30.glShaderSource(shader, source);
+        GLES30.glCompileShader(shader);
+        int[] ok = new int[1];
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) throw new IllegalStateException("Shader: " + GLES30.glGetShaderInfoLog(shader));
+        return shader;
     }
 }

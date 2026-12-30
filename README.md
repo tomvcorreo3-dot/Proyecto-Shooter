@@ -1,4 +1,4 @@
-# Vértice: shooter 3D horizontal para Android (v0.3)
+# Vértice: shooter 3D horizontal para Android (v0.4)
 
 Java + OpenGL ES 3.0, sin librerías externas ni editor visual. Mínimo Android 8.0 (API 26).
 
@@ -17,13 +17,23 @@ No sirve para publicar en tiendas.
 - Fusil, subfusil, escopeta, francotirador, pistola y granadas. Disparo automático opcional.
 - Ventajas, rachas (3 bajas: radar; 5 bajas: ataque aéreo), experiencia y desbloqueos guardados.
 - Minimapa, registro de bajas, reaparición y sonidos sintetizados por código.
+- Arma especial «Alas de Libertad»: proyectil de energía con daño en área y sonidos propios.
+- Texturas, cielo, sombras, soldados articulados, armas en primera persona y menús, todo generado por código.
 
 No incluye multijugador en línea.
 
 ## Código (`app/src/main/java/com/vertex/shooter`)
 
 La lógica (`ai`, `combat`, `controls`, `core`, `levels`, `physics`, `player`, `systems`, `weapons`,
-`audio/Synth`) no depende de Android. `engine`, `graphics`, `ui` y `audio/SoundEngine` sí.
+`audio/Synth`) no depende de Android; tampoco los modelos, las texturas, la composición de la escena
+(`graphics`) ni el dibujo del HUD (`ui/HudRenderer`). Solo dependen de Android `engine`,
+`graphics/SceneRenderer`, `ui/HudView` y `audio/SoundEngine`.
+
+## El modelo del arma especial
+
+`app/src/main/assets/wings.bin` se convirtió de un modelo GLB aportado por el autor del proyecto.
+Su diseño se parece a la Ray Gun de *Call of Duty* (Activision): antes de distribuir el juego,
+conviene sustituirlo por un diseño propio.
 
 ## Verificación
 

@@ -6,6 +6,10 @@ import com.vertex.shooter.controls.TouchController;
 import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.core.InputState;
 import com.vertex.shooter.core.SoundQueue;
+import com.vertex.shooter.graphics.GunAsset;
+import com.vertex.shooter.graphics.Mesh;
+import com.vertex.shooter.graphics.Scene;
+import com.vertex.shooter.graphics.Textures;
 import com.vertex.shooter.levels.Arena;
 import com.vertex.shooter.physics.Box;
 import com.vertex.shooter.systems.Difficulty;
@@ -15,6 +19,8 @@ import com.vertex.shooter.systems.Menu;
 import com.vertex.shooter.ui.HudState;
 import com.vertex.shooter.weapons.Arsenal;
 import com.vertex.shooter.weapons.WeaponType;
+import java.io.FileInputStream;
+import java.io.IOException;
 
 /** Pruebas de la lógica, sin dependencias. */
 public final class CoreTest {
@@ -93,10 +99,22 @@ public final class CoreTest {
         check("pistola semiautomática: una bala por pulsación", a.current().ammo == 11);
 
         g = solo();
+        g.config.primary = WeaponType.RIFLE;
+        g = prepare(g);
         Soldier e = foe(g, 0, 14);
         g.input.setFire(true);
         g.update(1f / 60f);
         check("el disparo daña al enemigo", e.health < 100);
+
+        g = solo();
+        check("se empieza con las Alas de Libertad", g.arsenal.current().type == WeaponType.WINGS);
+        e = foe(g, 0, 13);
+        g.input.setFire(true);
+        g.update(1f / 60f);
+        g.input.setFire(false);
+        boolean flying = g.bolts[0].active && e.health == 100;
+        for (int i = 0; i < 30; i++) { e.x = 0; e.z = 13; g.brains[3].reset(); g.update(1f / 60f); }
+        check("el proyectil de energía viaja y luego daña", flying && e.health < 100 && !g.bolts[0].active);
         g.config.primary = WeaponType.SHOTGUN;
         g.profile.xp = 100000;
         g = prepare(g);
@@ -181,10 +199,10 @@ public final class CoreTest {
                 }
             }
             for (int i = 0; i < Menu.MAX; i++) {
-                l.menuButton(i, a1);
+                l.menuButton(i, false, a1);
                 menu &= a1[0] >= 0 && a1[1] >= 0 && a1[2] <= s[0] && a1[3] <= s[1];
                 for (int j = i + 1; j < Menu.MAX; j++) {
-                    l.menuButton(j, a2);
+                    l.menuButton(j, false, a2);
                     menu &= a1[2] <= a2[0] || a2[2] <= a1[0] || a1[3] <= a2[1] || a2[3] <= a1[1];
                 }
             }
@@ -214,8 +232,80 @@ public final class CoreTest {
         }
         check("todos los sonidos suenan", audible);
 
+        graphics();
+
+        g = new Game(6);
+        String[] old = g.profile.encode(g.config).split(",|;|\\|");
+        check("el guardado lleva 15 campos", old.length == 15);
+
         System.out.println(passed + " correctas, " + failed + " fallidas");
         if (failed > 0) System.exit(1);
+    }
+
+    /** Modelos, texturas y composición de la escena, sin necesidad de OpenGL. */
+    private static void graphics() {
+        Mesh wings;
+        try (FileInputStream in = new FileInputStream("app/src/main/assets/wings.bin")) {
+            wings = GunAsset.load(in);
+        } catch (IOException e) {
+            check("se carga el modelo del arma: " + e, false);
+            return;
+        }
+        check("se carga el modelo del arma", wings.vertices == 24772 * 3);
+
+        boolean painted = true;
+        for (int i = 0; i < Textures.COUNT; i++) painted &= Textures.make(i).length == Textures.SIZE * Textures.SIZE * 4;
+        check("se generan todas las texturas", painted);
+
+        Game g = new Game(7);
+        Mesh[] meshes = Scene.buildMeshes(g.arena, wings);
+        boolean sound = true;
+        for (Mesh m : meshes) {
+            sound &= m != null && m.vertices > 0 && m.vertices % 3 == 0;
+            for (int i = 0; sound && i < m.vertices * Mesh.STRIDE; i++) sound = Float.isFinite(m.data[i]);
+        }
+        check("todas las mallas son válidas", sound);
+        // Las caras deben mirar hacia donde apunta su normal o se verían huecas.
+        int wrong = 0, total = 0;
+        for (int k = 0; k < meshes.length; k++) {
+            if (meshes[k] == wings) continue;
+            float[] d = meshes[k].data;
+            for (int v = 0; v < meshes[k].vertices; v += 3) {
+                int a = v * Mesh.STRIDE, b = a + Mesh.STRIDE, c = b + Mesh.STRIDE;
+                float ux = d[b] - d[a], uy = d[b + 1] - d[a + 1], uz = d[b + 2] - d[a + 2];
+                float vx = d[c] - d[a], vy = d[c + 1] - d[a + 1], vz = d[c + 2] - d[a + 2];
+                float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                if (nx * nx + ny * ny + nz * nz < 1e-16f) continue;
+                total++;
+                float dot = nx * (d[a + 3] + d[b + 3] + d[c + 3]) + ny * (d[a + 4] + d[b + 4] + d[c + 4])
+                        + nz * (d[a + 5] + d[b + 5] + d[c + 5]);
+                if (dot < 0) wrong++;
+            }
+        }
+        check("las caras miran hacia fuera (" + wrong + " de " + total + " al revés)", wrong <= total / 500);
+
+        Scene scene = new Scene();
+        scene.compose(g, 2f);
+        check("el menú muestra el mapa", scene.batches[Scene.SOLID][Scene.WORLD].count == 1
+                && scene.batches[Scene.SOLID][Scene.TORSO].count == 7);
+        g.menu.select(g, 2);
+        scene.compose(g, 2f);
+        int wingsMesh = Scene.WEAPON + WeaponType.WINGS.ordinal();
+        check("el equipamiento muestra el arma", scene.batches[Scene.VIEW][wingsMesh].count == 1);
+        g.restart();
+        boolean finite = true;
+        for (int frame = 0; frame < 600; frame++) {
+            g.input.setFire(frame % 90 < 30);
+            g.update(1f / 60f);
+            g.sounds.clear();
+            scene.compose(g, 2f);
+            for (Scene.Batch[] pass : scene.batches) {
+                for (Scene.Batch batch : pass) {
+                    for (int i = 0; i < batch.count * Scene.INSTANCE; i++) finite &= Float.isFinite(batch.data[i]);
+                }
+            }
+        }
+        check("600 fotogramas de partida sin valores rotos", finite);
     }
 
     /** Reinicia con el equipamiento actual y deja al jugador solo. */

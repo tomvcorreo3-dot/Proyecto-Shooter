@@ -11,7 +11,7 @@ public final class GameConfig {
     public QualityProfile quality = QualityProfile.BALANCED;
     public Difficulty difficulty = Difficulty.NORMAL;
     public GameMode mode = GameMode.TEAM;
-    public WeaponType primary = WeaponType.RIFLE;
+    public WeaponType primary = WeaponType.WINGS;
     public Perk perk = Perk.NONE;
     /** Multiplicador de la cámara. */
     public float sensitivity = 1.0f;

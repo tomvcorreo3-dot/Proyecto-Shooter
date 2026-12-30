@@ -18,7 +18,10 @@ public final class HudState {
     public final int[] feedTeam = new int[Game.FEED];
     public int buttons, health, maxHealth = 100, ammo, reserve, grenades, allyScore, enemyScore,
             limit, seconds, respawn, level, blips;
-    public float hitMarker, hurt, xpProgress, px, pz, yaw, uavTime;
+    public float hitMarker, hurt, xpProgress, px, pz, yaw, uavTime, reload;
+    /** Barras de la pantalla de equipamiento, de 0 a 1: daño, cadencia, precisión, cargador. */
+    public final float[] stats = new float[4];
+    public int winner;
     public boolean reloading, aiming, scoped, shotgun, dead, crouched, uavReady, strikeReady,
             zonesMode, monitor;
     public final float[] bx = new float[8], bz = new float[8];
@@ -37,6 +40,13 @@ public final class HudState {
         ammo = w.ammo;
         reserve = w.reserve;
         reloading = w.isReloading();
+        reload = w.reloadProgress();
+        WeaponType pick = g.config.primary;
+        stats[0] = Math.min(1f, pick.damage * pick.pellets / 130f);
+        stats[1] = Math.min(1f, 0.08f / pick.interval);
+        stats[2] = Math.max(0.1f, 1f - pick.spread * 12f);
+        stats[3] = Math.min(1f, pick.magSize / 36f);
+        winner = g.winner;
         health = g.player.health;
         maxHealth = g.player.maxHealth;
         grenades = g.grenadeCount;

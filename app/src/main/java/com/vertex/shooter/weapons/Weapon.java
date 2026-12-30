@@ -44,5 +44,8 @@ public final class Weapon {
 
     public void cancelReload() { reloading = 0; }
 
+    /** Avance de la recarga de 0 a 1, o 0 si no está recargando. */
+    public float reloadProgress() { return reloading > 0 ? 1f - reloading / reloadTime : 0f; }
+
     public boolean isReloading() { return reloading > 0; }
 }

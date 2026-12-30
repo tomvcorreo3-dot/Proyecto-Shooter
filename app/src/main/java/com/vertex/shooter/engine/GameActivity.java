@@ -7,7 +7,11 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import java.io.IOException;
+import java.io.InputStream;
 import com.vertex.shooter.audio.SoundEngine;
+import com.vertex.shooter.graphics.GunAsset;
+import com.vertex.shooter.graphics.Mesh;
 import com.vertex.shooter.systems.Game;
 import com.vertex.shooter.ui.HudView;
 
@@ -26,13 +30,21 @@ public final class GameActivity extends Activity {
         Game game = new Game(System.nanoTime());
         game.profile.decode(prefs.getString("profile", null), game.config);
         audio = new SoundEngine(this);
-        surface = new GameSurface(this, game, audio, prefs);
+        surface = new GameSurface(this, game, audio, prefs, loadWings());
         hud = new HudView(this, game, surface);
         surface.attach(hud);
         FrameLayout root = new FrameLayout(this);
         root.addView(surface);
         root.addView(hud);
         setContentView(root);
+    }
+
+    private Mesh loadWings() {
+        try (InputStream in = getAssets().open("wings.bin")) {
+            return GunAsset.load(in);
+        } catch (IOException e) {
+            throw new IllegalStateException("No se pudo cargar el arma", e);
+        }
     }
 
     @Override

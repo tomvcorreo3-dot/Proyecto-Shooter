@@ -42,12 +42,15 @@ public final class HudLayout {
         pause.set(right - 9 * u, top + 9 * u, 6 * u);
     }
 
-    /** Botón de menú en dos columnas; escribe izquierda, arriba, derecha y abajo en {@code out}. */
-    public void menuButton(int index, float[] out) {
+    /**
+     * Botón de menú en dos columnas; escribe izquierda, arriba, derecha y abajo en {@code out}.
+     * Con {@code low} los botones bajan para dejar sitio a la vista del arma.
+     */
+    public void menuButton(int index, boolean low, float[] out) {
         float u = unit;
         out[0] = width / 2 + (index % 2 == 0 ? -77 * u : 2 * u);
-        out[1] = height * 0.31f + (index / 2) * 15.5f * u;
+        out[1] = height * 0.34f + (index / 2) * 15 * u + (low ? 35 * u : 0);
         out[2] = out[0] + 75 * u;
-        out[3] = out[1] + 13 * u;
+        out[3] = out[1] + 12.5f * u;
     }
 }

@@ -4,7 +4,8 @@ package com.vertex.shooter.core;
 public final class SoundQueue {
     public static final int SHOT_AR = 0, SHOT_SMG = 1, SHOT_SHOTGUN = 2, SHOT_SNIPER = 3,
             SHOT_PISTOL = 4, SHOT_FAR = 5, RELOAD = 6, STEP = 7, HIT = 8, KILL = 9,
-            EXPLOSION = 10, HURT = 11, CAPTURE = 12, STREAK = 13, COUNT = 14;
+            EXPLOSION = 10, HURT = 11, CAPTURE = 12, STREAK = 13,
+            SHOT_WINGS = 14, RELOAD_WINGS = 15, BOLT_HIT = 16, SWAP = 17, COUNT = 18;
 
     public final int[] ids = new int[32];
     public final float[] volumes = new float[32];
