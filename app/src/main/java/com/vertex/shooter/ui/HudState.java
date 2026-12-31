@@ -24,7 +24,17 @@ public final class HudState {
     public int winner;
     public boolean reloading, aiming, scoped, shotgun, dead, crouched, uavReady, strikeReady,
             zonesMode, monitor, soloMode;
-    public int rank, fighters;
+    public int rank, fighters, magSize = 30;
+    public float clock, ghost, killTime, bannerTime, endTime;
+    public String killName = "";
+    public boolean killHead;
+    /** Golpes recibidos: ángulo en pantalla (0 = de frente) y lo que le queda a la marca. */
+    public final float[] hurtAngle = new float[4], hurtAlpha = new float[4];
+    /** Tabla final, ordenada por bajas. */
+    public boolean board;
+    public final String[] boardName = new String[8];
+    public final int[] boardKills = new int[8], boardDeaths = new int[8], boardTeam = new int[8];
+    public int boardSelf;
     public String leader = "";
     public final float[] bx = new float[8], bz = new float[8];
     public final boolean[] enemy = new boolean[8];
@@ -38,7 +48,15 @@ public final class HudState {
         buttons = o.buttons; health = o.health; maxHealth = o.maxHealth; ammo = o.ammo; reserve = o.reserve;
         grenades = o.grenades; allyScore = o.allyScore; enemyScore = o.enemyScore; limit = o.limit;
         seconds = o.seconds; respawn = o.respawn; level = o.level; blips = o.blips; winner = o.winner;
-        rank = o.rank; fighters = o.fighters;
+        rank = o.rank; fighters = o.fighters; magSize = o.magSize;
+        clock = o.clock; ghost = o.ghost; killTime = o.killTime; bannerTime = o.bannerTime; endTime = o.endTime;
+        killName = o.killName; killHead = o.killHead; board = o.board; boardSelf = o.boardSelf;
+        System.arraycopy(o.hurtAngle, 0, hurtAngle, 0, hurtAngle.length);
+        System.arraycopy(o.hurtAlpha, 0, hurtAlpha, 0, hurtAlpha.length);
+        System.arraycopy(o.boardName, 0, boardName, 0, boardName.length);
+        System.arraycopy(o.boardKills, 0, boardKills, 0, boardKills.length);
+        System.arraycopy(o.boardDeaths, 0, boardDeaths, 0, boardDeaths.length);
+        System.arraycopy(o.boardTeam, 0, boardTeam, 0, boardTeam.length);
         hitMarker = o.hitMarker; hurt = o.hurt; xpProgress = o.xpProgress; px = o.px; pz = o.pz; yaw = o.yaw;
         uavTime = o.uavTime; reload = o.reload;
         reloading = o.reloading; aiming = o.aiming; scoped = o.scoped; shotgun = o.shotgun; dead = o.dead;
@@ -102,6 +120,22 @@ public final class HudState {
         strikeReady = g.strikeReady;
         uavTime = g.uavTime;
         banner = g.bannerTime > 0 ? g.banner : "";
+        bannerTime = g.bannerTime;
+        clock = g.clock;
+        ghost = g.ghostHealth;
+        killTime = g.killTime;
+        killName = g.killName;
+        killHead = g.killHead;
+        endTime = g.endTime;
+        magSize = w.type.magSize;
+        for (int i = 0; i < hurtAlpha.length; i++) {
+            float dx = g.hurtX[i] - g.player.x, dz = g.hurtZ[i] - g.player.z;
+            float sin = (float) Math.sin(g.player.yaw), cos = (float) Math.cos(g.player.yaw);
+            hurtAngle[i] = (float) Math.atan2(dx * cos - dz * sin, -dx * sin - dz * cos);
+            hurtAlpha[i] = Math.min(1f, g.hurtTime[i] / 0.7f);
+        }
+        board = state == GameState.ENDED && page == Menu.Page.MAIN;
+        if (board) fillBoard(g);
         for (int i = 0; i < Game.FEED; i++) {
             feed[i] = g.feedTime[i] > 0 ? g.feed[i] : null;
             feedTeam[i] = g.feedTeam[i];
@@ -115,6 +149,23 @@ public final class HudState {
         pz = g.player.z;
         yaw = g.player.yaw;
         monitor = g.config.showMonitor;
+        fillBlips(g);
+    }
+
+    private void fillBoard(Game g) {
+        Soldier[] order = g.soldiers.clone();
+        // Orden por bajas y, a igualdad, por menos muertes.
+        java.util.Arrays.sort(order, (a, c) -> a.kills != c.kills ? c.kills - a.kills : a.deaths - c.deaths);
+        for (int i = 0; i < order.length; i++) {
+            boardName[i] = order[i].name;
+            boardKills[i] = order[i].kills;
+            boardDeaths[i] = order[i].deaths;
+            boardTeam[i] = order[i].team;
+            if (order[i] == g.player) boardSelf = i;
+        }
+    }
+
+    private void fillBlips(Game g) {
         blips = 0;
         for (Soldier s : g.soldiers) {
             if (s == g.player || !s.alive()) continue;

@@ -25,6 +25,9 @@ public final class SceneRenderer {
     /** La primera pasada de sombras dibuja el escenario entero. */
     private boolean culling;
     private int program, skyProgram, depthProgram, textures, shadowMap, skyVao;
+    private int groundMap, dynamicMap, dynamicFbo, dynamicSize, uDynamicViewProj, uDynamic, uRim, uInvSize,
+            uDepthViewProj;
+    private byte[] groundPixels;
     private FloatBuffer scratch = direct(Scene.INSTANCE * 64);
     private int width = 1, height = 1;
     private boolean shadows;
@@ -63,6 +66,7 @@ public final class SceneRenderer {
                 }
             }
             texturePixels = pixels;
+            groundPixels = GroundShade.make(game.arena);
         }
         culling = false;
         program = link(Shaders.VERTEX, Shaders.FRAGMENT);
@@ -87,6 +91,13 @@ public final class SceneRenderer {
         GLES30.glUseProgram(program);
         GLES30.glUniform1i(location(program, "uTextures"), 0);
         GLES30.glUniform1i(location(program, "uShadowMap"), 1);
+        GLES30.glUniform1i(location(program, "uGround"), 2);
+        GLES30.glUniform1i(location(program, "uDynamicMap"), 3);
+        uDynamicViewProj = location(program, "uDynamicViewProj");
+        uDynamic = location(program, "uDynamic");
+        uRim = location(program, "uRim");
+        uInvSize = location(program, "uInvSize");
+        uDepthViewProj = location(depthProgram, "uViewProj");
 
         uploadMeshes();
         uploadTextures();
@@ -94,6 +105,8 @@ public final class SceneRenderer {
         GLES30.glGenVertexArrays(1, id, 0);
         skyVao = id[0];
         shadows = createShadowMap();
+        uploadGround();
+        dynamicSize = 0; // contexto nuevo: se vuelve a crear cuando haga falta
         GLES30.glEnable(GLES30.GL_CULL_FACE);
         GLES30.glDepthFunc(GLES30.GL_LEQUAL);
     }
@@ -218,10 +231,89 @@ public final class SceneRenderer {
         return ok;
     }
 
+    private void uploadGround() {
+        int[] id = new int[1];
+        GLES30.glGenTextures(1, id, 0);
+        groundMap = id[0];
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, groundMap);
+        int s = GroundShade.SIZE;
+        ByteBuffer pixels = ByteBuffer.allocateDirect(s * s);
+        pixels.put(groundPixels).position(0);
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, s, s, 0, GLES30.GL_RED,
+                GLES30.GL_UNSIGNED_BYTE, pixels);
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+    }
+
+    /** Textura de profundidad con comparación por hardware, más su framebuffer. */
+    private boolean createDynamicMap(int size) {
+        int[] id = new int[1];
+        if (dynamicSize != 0) {
+            id[0] = dynamicMap;
+            GLES30.glDeleteTextures(1, id, 0);
+            id[0] = dynamicFbo;
+            GLES30.glDeleteFramebuffers(1, id, 0);
+        }
+        GLES30.glGenTextures(1, id, 0);
+        dynamicMap = id[0];
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dynamicMap);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT16, size, size, 0,
+                GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_SHORT, null);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL);
+        GLES30.glGenFramebuffers(1, id, 0);
+        dynamicFbo = id[0];
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, dynamicFbo);
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT,
+                GLES30.GL_TEXTURE_2D, dynamicMap, 0);
+        GLES30.glDrawBuffers(1, new int[]{GLES30.GL_NONE}, 0);
+        GLES30.glReadBuffer(GLES30.GL_NONE);
+        boolean ok = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE;
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        dynamicSize = size;
+        return ok;
+    }
+
+    private boolean dynamicOk;
+
+    /** Sombras de los combatientes y de lo que cae: se recalculan en cada fotograma. */
+    private boolean dynamicShadows(QualityProfile q) {
+        if (!shadows || q.dynamicShadow == 0) return false;
+        if (dynamicSize != q.dynamicShadow) dynamicOk = createDynamicMap(q.dynamicShadow);
+        if (!dynamicOk) return false;
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, dynamicFbo);
+        GLES30.glViewport(0, 0, dynamicSize, dynamicSize);
+        GLES30.glDepthMask(true);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT);
+        GLES30.glUseProgram(depthProgram);
+        GLES30.glUniformMatrix4fv(uDepthViewProj, 1, false, scene.dynamicLight.m, 0);
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL);
+        GLES30.glPolygonOffset(2f, 4f);
+        for (int i = 0; i < Scene.MESHES; i++) {
+            if (Scene.castsShadow(i)) draw(i, scene.batches[Scene.SOLID][i]);
+        }
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        return true;
+    }
+
     public void draw(Game game) {
         QualityProfile q = game.config.quality;
         scene.compose(game, width / (float) height);
         drawCalls = 0;
+        visibleObjects = 0;
+        boolean dynamic = dynamicShadows(q);
         visibleObjects = 0;
 
         GLES30.glViewport(0, 0, width, height);
@@ -236,6 +328,13 @@ public final class SceneRenderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, textures);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMap);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, groundMap);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dynamic ? dynamicMap : shadowMap);
+        GLES30.glUniformMatrix4fv(uDynamicViewProj, 1, false, scene.dynamicLight.m, 0);
+        GLES30.glUniform1f(uDynamic, dynamic ? 1 : 0);
+        GLES30.glUniform2f(uInvSize, 1f / width, 1f / height);
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, scene.viewProj.m, 0);
         GLES30.glUniformMatrix4fv(uLight, 1, false, light.m, 0);
         GLES30.glUniform1f(uUseShadow, shadows && q.shadows ? 1 : 0);
@@ -259,6 +358,7 @@ public final class SceneRenderer {
         GLES30.glUniform1f(uUseShadow, 0);
         GLES30.glUniform1f(uFog, 0);
         GLES30.glUniform1f(uOcclusion, 0);
+        GLES30.glUniform1f(uDynamic, 0);
         GLES30.glUniform3fv(uSun, 1, Shaders.VIEW_SUN, 0);
         GLES30.glUniform3f(uEye, 0, 0, 0);
         boolean flash = game.muzzleFlash > 0;
@@ -301,7 +401,11 @@ public final class SceneRenderer {
 
     private void pass(int pass, int mode) {
         GLES30.glUniform1i(uMode, mode);
-        for (int i = 0; i < Scene.MESHES; i++) draw(i, scene.batches[pass][i]);
+        for (int i = 0; i < Scene.MESHES; i++) {
+            // Contraluz suave en los combatientes para que destaquen del fondo.
+            GLES30.glUniform1f(uRim, pass == Scene.SOLID && i >= Scene.HEAD && i <= Scene.FOREARM ? 0.34f : 0f);
+            draw(i, scene.batches[pass][i]);
+        }
     }
 
     private void draw(int mesh, Scene.Batch batch) {

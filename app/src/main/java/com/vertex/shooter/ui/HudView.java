@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -19,6 +20,8 @@ import com.vertex.shooter.engine.GameSurface;
 import com.vertex.shooter.optimization.PerfMonitor;
 import com.vertex.shooter.systems.Game;
 import com.vertex.shooter.systems.Menu;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /** Vista sobre la superficie 3D: recibe los toques y dibuja con Canvas lo que pide HudRenderer. */
@@ -42,6 +45,9 @@ public final class HudView extends View implements Painter {
     private int renderW, renderH, objects, calls;
     /** Un botón de menú solo responde si el dedo bajó estando ya en el menú. */
     private boolean menuPress;
+    /** Falso hasta que el 3D está listo: mientras, se muestra la pantalla de carga. */
+    private boolean ready;
+    private final long opened = System.currentTimeMillis();
 
     public HudView(Context context, Game game, GameSurface surface) {
         super(context);
@@ -64,6 +70,7 @@ public final class HudView extends View implements Painter {
             renderH = h;
             objects = drawn;
             calls = drawCalls;
+            ready = true;
         }
         postInvalidate();
     }
@@ -78,25 +85,37 @@ public final class HudView extends View implements Painter {
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         layout.resize(w, h, leftInset, topInset, rightInset, bottomInset);
+        excludeGestures();
+    }
+
+    /** Que el gesto de "atrás" no salte al usar el joystick o el disparo junto al borde. */
+    private void excludeGestures() {
+        if (Build.VERSION.SDK_INT < 29 || layout.width <= 0) return;
+        List<Rect> rects = new ArrayList<>();
+        for (HudLayout.Circle c : new HudLayout.Circle[]{layout.stick, layout.jump}) {
+            rects.add(new Rect(c.x < layout.width / 2 ? 0 : (int) (c.x - c.r), (int) (c.y - c.r),
+                    c.x < layout.width / 2 ? (int) (c.x + c.r) : getWidth(), (int) (c.y + c.r)));
+        }
+        setSystemGestureExclusionRects(rects);
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
-        leftInset = insets.getSystemWindowInsetLeft();
-        topInset = insets.getSystemWindowInsetTop();
-        rightInset = insets.getSystemWindowInsetRight();
-        bottomInset = insets.getSystemWindowInsetBottom();
-        // En horizontal la muesca queda a un lado.
+        // Pantalla completa: las barras van ocultas y no hay que reservarles sitio; solo la muesca.
+        leftInset = topInset = rightInset = bottomInset = 0;
         if (Build.VERSION.SDK_INT >= 28) {
             DisplayCutout cutout = insets.getDisplayCutout();
             if (cutout != null) {
-                leftInset = Math.max(leftInset, cutout.getSafeInsetLeft());
-                rightInset = Math.max(rightInset, cutout.getSafeInsetRight());
+                leftInset = cutout.getSafeInsetLeft();
+                rightInset = cutout.getSafeInsetRight();
+                topInset = cutout.getSafeInsetTop();
+                bottomInset = cutout.getSafeInsetBottom();
             }
         }
         if (getWidth() > 0) {
             layout.resize(getWidth(), getHeight(), leftInset, topInset, rightInset, bottomInset);
+            excludeGestures();
             invalidate();
         }
         return insets;
@@ -110,21 +129,32 @@ public final class HudView extends View implements Painter {
         int index = e.getActionIndex();
         GameState state;
         synchronized (s) {
+            if (!ready) return true;
             state = s.state;
             touch.uavVisible = s.uavReady;
             touch.strikeVisible = s.strikeReady;
         }
 
         if (state != GameState.PLAYING) {
-            if (action == MotionEvent.ACTION_DOWN) menuPress = true;
+            if (action == MotionEvent.ACTION_DOWN) {
+                menuPress = true;
+                renderer.pressed = buttonAt(e.getX(), e.getY());
+                invalidate();
+            }
             if (action == MotionEvent.ACTION_UP && menuPress) menuTap(e.getX(), e.getY());
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) menuPress = false;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                menuPress = false;
+                renderer.pressed = -1;
+                invalidate();
+            }
             return true;
         }
         menuPress = false;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
+                // Cada movimiento llega en cuanto ocurre, sin esperar al siguiente refresco.
+                if (action == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
                 if (touch.down(e.getPointerId(index), e.getX(index), e.getY(index))) {
                     touch.releaseAll();
                     surface.pauseGame();
@@ -149,17 +179,22 @@ public final class HudView extends View implements Painter {
         return true;
     }
 
-    private void menuTap(float x, float y) {
-        int chosen = -1, count;
-        boolean low;
+    private int buttonAt(float x, float y) {
+        int count;
+        float drop;
         synchronized (s) {
             count = s.buttons;
-            low = s.page == Menu.Page.LOADOUT;
+            drop = HudRenderer.buttonDrop(s.page, s.board);
         }
         for (int i = 0; i < count; i++) {
-            layout.menuButton(i, low, rect);
-            if (x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]) chosen = i;
+            layout.menuButton(i, drop, rect);
+            if (x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]) return i;
         }
+        return -1;
+    }
+
+    private void menuTap(float x, float y) {
+        int chosen = buttonAt(x, y);
         if (chosen < 0) return;
         final int pick = chosen;
         touch.releaseAll();
@@ -176,14 +211,34 @@ public final class HudView extends View implements Painter {
     protected void onDraw(Canvas target) {
         canvas = target;
         float[] stats = monitorValues;
+        boolean loading;
         synchronized (s) {
+            loading = !ready;
             shown.set(s);
             stats[0] = fps; stats[1] = avg; stats[2] = frameMs; stats[3] = cpu; stats[4] = gpu;
             stats[5] = renderW; stats[6] = renderH; stats[7] = objects; stats[8] = calls;
         }
+        if (loading) {
+            drawLoading();
+            return;
+        }
         // Se dibuja fuera del candado para no frenar al hilo que renderiza el 3D.
         renderer.draw(this, shown);
         if (shown.state == GameState.PLAYING && shown.monitor) drawMonitor(stats);
+    }
+
+    private void drawLoading() {
+        float u = layout.unit, cx = getWidth() / 2f, cy = getHeight() / 2f;
+        long elapsed = System.currentTimeMillis() - opened;
+        rect(0, 0, getWidth(), getHeight(), 0xFF0B101C);
+        text("VÉRTICE", cx, cy - u * 4, u * 13, CENTER, 0xFFFFFFFF);
+        polygon(0xFFFFB83D, cx - u * 22, cy, cx + u * 24, cy, cx + u * 22, cy + u, cx - u * 24, cy + u);
+        for (int i = 0; i < 3; i++) {
+            boolean on = elapsed / 220 % 3 == i;
+            circle(cx + (i - 1) * u * 6, cy + u * 14, u * (on ? 1.6f : 1f), on ? 0xFFFFB83D : 0xFF6C7890);
+        }
+        text("Preparando el campo de batalla", cx, cy + u * 24, u * 3.4f, CENTER, 0xFFC3CCDA);
+        postInvalidateDelayed(110);
     }
 
     private void drawMonitor(float[] v) {

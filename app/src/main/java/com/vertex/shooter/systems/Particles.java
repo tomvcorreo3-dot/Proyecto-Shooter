@@ -4,7 +4,7 @@ import java.util.Random;
 
 /** Pool fijo de efectos: no asigna memoria durante la partida. */
 public final class Particles {
-    public static final int DEBRIS = 0, SHOT = 1, SMOKE = 2, FIRE = 3;
+    public static final int DEBRIS = 0, SHOT = 1, SMOKE = 2, FIRE = 3, RING = 4, SPARK = 5, CONFETTI = 6;
     /** Velocidad y largo visibles de una bala (el daño es instantáneo). */
     public static final float BULLET_SPEED = 100f, BULLET_TRAIL = 4f;
 
@@ -72,6 +72,42 @@ public final class Particles {
         }
     }
 
+    /** Onda expansiva a ras de suelo que crece hasta {@code radius}. */
+    public void ring(float x, float y, float z, float radius, float r, float g, float b) {
+        P p = obtain(RING, x, y, z, r, g, b);
+        p.vx = p.vy = p.vz = 0;
+        p.life = p.maxLife = 0.4f;
+        p.size = radius;
+    }
+
+    /** Chispas que salen despedidas de una superficie, según su normal. */
+    public void sparks(float x, float y, float z, float[] n, int count, float r, float g, float b) {
+        for (int i = 0; i < count; i++) {
+            P p = obtain(SPARK, x, y, z, r, g, b);
+            p.vx = n[0] * 4f + spread(3f);
+            p.vy = n[1] * 4f + spread(3f);
+            p.vz = n[2] * 4f + spread(3f);
+            p.life = p.maxLife = 0.1f + random.nextFloat() * 0.18f;
+            p.size = 0.012f;
+        }
+    }
+
+    /** Papelillos de la victoria alrededor de un punto. */
+    public void confetti(float x, float y, float z, int count) {
+        for (int i = 0; i < count; i++) {
+            int tone = random.nextInt(4);
+            P p = obtain(CONFETTI, x + spread(2.5f), y + spread(0.6f), z + spread(2.5f),
+                    tone == 0 ? 1f : tone == 1 ? 0.3f : tone == 2 ? 0.35f : 1f,
+                    tone == 0 ? 0.75f : tone == 1 ? 0.7f : tone == 2 ? 0.95f : 0.4f,
+                    tone == 0 ? 0.2f : tone == 1 ? 1f : tone == 2 ? 0.5f : 0.6f);
+            p.vx = spread(1.2f);
+            p.vy = -0.4f - random.nextFloat();
+            p.vz = spread(1.2f);
+            p.life = p.maxLife = 2f + random.nextFloat() * 1.5f;
+            p.size = 0.05f + random.nextFloat() * 0.03f;
+        }
+    }
+
     /**
      * Bala en vuelo (solo visual) de (x0,y0,z0) a (x1,y1,z1). En x,y,z queda el destino y en
      * vx,vy,vz el origen. Con {@code fromGun} la vista la hace nacer en el cañón del jugador.
@@ -94,8 +130,9 @@ public final class Particles {
             if (!p.active) continue;
             p.life -= dt;
             if (p.life <= 0) { p.active = false; continue; }
-            if (p.kind == SHOT) continue;
-            if (p.kind == DEBRIS) p.vy -= 9f * dt;
+            if (p.kind == SHOT || p.kind == RING) continue;
+            if (p.kind == DEBRIS || p.kind == SPARK) p.vy -= 9f * dt;
+            else if (p.kind == CONFETTI) p.vx += (float) Math.sin(p.life * 9) * dt * 2.5f;
             else { float drag = 1f - Math.min(1f, dt * 2f); p.vx *= drag; p.vz *= drag; }
             p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
             if (p.y < 0.02f) { p.y = 0.02f; p.vy = 0; }

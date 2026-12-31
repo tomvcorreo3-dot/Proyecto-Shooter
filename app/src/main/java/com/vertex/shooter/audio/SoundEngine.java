@@ -10,17 +10,20 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /** Convierte los sonidos sintetizados en WAV temporales y los reproduce con SoundPool. */
 public final class SoundEngine {
     private final SoundPool pool;
     private final AtomicIntegerArray ids = new AtomicIntegerArray(SoundQueue.COUNT);
+    private final Random random = new Random();
     private boolean released;
+    private int ambient;
 
     public SoundEngine(Context context) {
         pool = new SoundPool.Builder()
-                .setMaxStreams(12)
+                .setMaxStreams(16)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_GAME)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -46,9 +49,27 @@ public final class SoundEngine {
         }
     }
 
-    public void play(int id, float volume) {
+    /** Cada reproducción cambia un poco de tono para que no suene a disco rayado. */
+    public void play(int id, float volume, float pan) {
         int sound = ids.get(id);
-        if (sound != 0) pool.play(sound, volume, volume, 1, 0, 1f);
+        if (sound == 0) return;
+        float vary = id == SoundQueue.STEP ? 0.14f : id <= SoundQueue.SHOT_FAR || id == SoundQueue.SHOT_WINGS
+                || id == SoundQueue.EXPLOSION || id == SoundQueue.BOLT_HIT || id == SoundQueue.HURT
+                || id == SoundQueue.WHIZ ? 0.06f : 0f;
+        float rate = 1f + (random.nextFloat() * 2 - 1) * vary;
+        int priority = id == SoundQueue.STEP ? 0 : 1;
+        pool.play(sound, volume * Math.min(1f, 1f - pan), volume * Math.min(1f, 1f + pan), priority, 0, rate);
+    }
+
+    /** Ambiente de fondo, solo mientras se juega. */
+    public void ambient(boolean on) {
+        if (on && ambient == 0) {
+            int sound = ids.get(SoundQueue.AMBIENT);
+            if (sound != 0) ambient = pool.play(sound, 0.3f, 0.3f, 10, -1, 1f);
+        } else if (!on && ambient != 0) {
+            pool.stop(ambient);
+            ambient = 0;
+        }
     }
 
     public void pause() { pool.autoPause(); }

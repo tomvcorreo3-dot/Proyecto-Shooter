@@ -64,6 +64,27 @@ public final class Arena {
         return best;
     }
 
+    /** Normal de la superficie en la que cae un punto de impacto (el suelo si no toca ninguna caja). */
+    public void normalAt(float x, float y, float z, float[] out) {
+        out[0] = 0; out[1] = 1; out[2] = 0;
+        float best = Math.abs(y);
+        for (int i = 0; i < boxes.size(); i++) {
+            Box b = boxes.get(i);
+            float e = 0.02f;
+            if (x < b.minX - e || x > b.maxX + e || y < b.minY - e || y > b.maxY + e
+                    || z < b.minZ - e || z > b.maxZ + e) continue;
+            float[] d = {Math.abs(x - b.minX), Math.abs(x - b.maxX), Math.abs(y - b.maxY),
+                    Math.abs(z - b.minZ), Math.abs(z - b.maxZ)};
+            for (int f = 0; f < d.length; f++) {
+                if (d[f] >= best) continue;
+                best = d[f];
+                out[0] = f == 0 ? -1 : f == 1 ? 1 : 0;
+                out[1] = f == 2 ? 1 : 0;
+                out[2] = f == 3 ? -1 : f == 4 ? 1 : 0;
+            }
+        }
+    }
+
     public boolean lineOfSight(float ax, float ay, float az, float bx, float by, float bz) {
         float dx = bx - ax, dy = by - ay, dz = bz - az;
         float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);

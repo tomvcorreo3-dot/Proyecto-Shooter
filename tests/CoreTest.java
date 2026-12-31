@@ -6,19 +6,23 @@ import com.vertex.shooter.controls.TouchController;
 import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.core.InputState;
 import com.vertex.shooter.core.SoundQueue;
+import com.vertex.shooter.graphics.GroundShade;
 import com.vertex.shooter.graphics.GunAsset;
 import com.vertex.shooter.graphics.IndexedMesh;
 import com.vertex.shooter.graphics.Mesh;
 import com.vertex.shooter.graphics.Scene;
 import com.vertex.shooter.graphics.Textures;
 import com.vertex.shooter.levels.Arena;
+import com.vertex.shooter.optimization.ResolutionScaler;
 import com.vertex.shooter.physics.Box;
+import com.vertex.shooter.systems.Decals;
 import com.vertex.shooter.systems.Difficulty;
 import com.vertex.shooter.systems.Game;
 import com.vertex.shooter.systems.GameMode;
 import com.vertex.shooter.systems.Menu;
 import com.vertex.shooter.ui.HudState;
 import com.vertex.shooter.weapons.Arsenal;
+import com.vertex.shooter.weapons.ReloadCues;
 import com.vertex.shooter.weapons.WeaponType;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -200,10 +204,10 @@ public final class CoreTest {
                 }
             }
             for (int i = 0; i < Menu.MAX; i++) {
-                l.menuButton(i, false, a1);
+                l.menuButton(i, 0, a1);
                 menu &= a1[0] >= 0 && a1[1] >= 0 && a1[2] <= s[0] && a1[3] <= s[1];
                 for (int j = i + 1; j < Menu.MAX; j++) {
-                    l.menuButton(j, false, a2);
+                    l.menuButton(j, 0, a2);
                     menu &= a1[2] <= a2[0] || a2[2] <= a1[0] || a1[3] <= a2[1] || a2[3] <= a1[1];
                 }
             }
@@ -242,8 +246,135 @@ public final class CoreTest {
         String[] old = g.profile.encode(g.config).split(",|;|\\|");
         check("el guardado lleva 15 campos", old.length == 15);
 
+        novedades();
+
         System.out.println(passed + " correctas, " + failed + " fallidas");
         if (failed > 0) System.exit(1);
+    }
+
+    /** Sonido sincronizado, marcas, señales en pantalla, resolución automática y final de partida. */
+    private static void novedades() {
+        boolean ordered = true;
+        for (WeaponType t : WeaponType.values()) {
+            float[] at = ReloadCues.times(t);
+            ordered &= at.length == ReloadCues.sounds(t).length;
+            for (int i = 0; i < at.length; i++) ordered &= at[i] > (i == 0 ? 0 : at[i - 1]) && at[i] < 1;
+        }
+        check("los sonidos de recarga están ordenados", ordered);
+
+        Game g = solo();
+        g.config.primary = WeaponType.RIFLE;
+        g = prepare(g);
+        g.arsenal.current().ammo = 3;
+        g.input.pressReload();
+        StringBuilder heard = new StringBuilder();
+        for (int i = 0; i < 150; i++) {
+            g.update(1f / 60f);
+            for (int k = 0; k < g.sounds.size; k++) heard.append(g.sounds.ids[k]).append(' ');
+            g.sounds.clear();
+        }
+        check("la recarga suena pieza a pieza (" + heard.toString().trim() + ")", heard.toString().trim()
+                .equals(SoundQueue.MAG_OUT + " " + SoundQueue.MAG_IN + " " + SoundQueue.RACK));
+
+        g.player.yaw = 0;
+        g.player.pitch = 0;
+        g.input.setFire(true);
+        run(g, 2);
+        g.input.setFire(false);
+        Decals.D hole = null;
+        for (Decals.D d : g.decals.pool) if (d.active) hole = d;
+        check("un disparo a la pared deja marca mirando hacia fuera",
+                hole != null && Math.abs(hole.nx * hole.nx + hole.ny * hole.ny + hole.nz * hole.nz - 1) < 0.01f
+                        && hole.nz > 0.9f);
+
+        float[] n = new float[3];
+        g.arena.normalAt(5, 0.004f, 17, n);
+        check("el suelo tiene la normal hacia arriba", n[1] == 1);
+
+        g.soldiers[4].health = 100;
+        g.soldiers[4].x = g.player.x + 5;
+        g.soldiers[4].z = g.player.z;
+        g.damage(g.player, 5, g.soldiers[4], false);
+        HudState hud = new HudState();
+        hud.copy(g);
+        check("la señal de daño apunta a la derecha", Math.abs(hud.hurtAngle[0] - 1.5708f) < 0.01f
+                && hud.hurtAlpha[0] > 0.9f);
+
+        HudLayout layout = new HudLayout();
+        layout.resize(2400, 1080, 0, 0, 0, 0);
+        InputState in = new InputState();
+        InputState.Frame f = new InputState.Frame();
+        TouchController touch = new TouchController(layout, in);
+        float px = layout.stick.x + layout.stick.r * 1.8f, py = layout.stick.y - layout.stick.r;
+        touch.down(0, px, py);
+        in.drainInto(f);
+        boolean still = f.moveX == 0 && f.moveY == 0;
+        touch.move(0, px, py - layout.stick.r);
+        in.drainInto(f);
+        check("fuera del joystick, el centro va bajo el dedo", still && f.moveY < -0.9f);
+
+        ResolutionScaler scaler = new ResolutionScaler();
+        for (int i = 0; i < 120; i++) scaler.frame(16.7f, 16.7f);
+        boolean steady = scaler.factor() == 1f;
+        for (int i = 0; i < 400; i++) scaler.frame(33f, 16.7f);
+        boolean lowered = Math.abs(scaler.factor() - ResolutionScaler.MIN) < 0.001f;
+        for (int i = 0; i < 4000; i++) scaler.frame(16.7f, 16.7f); // sube un paso cada 12 s
+        boolean back = scaler.factor() > 0.99f;
+        check("la resolución baja si va lento y se recupera", steady && lowered && back);
+        scaler.reset();
+        // Un teléfono que solo llega a 0,9: no debe estar subiendo y bajando sin parar.
+        int changes = 0;
+        float before = 1;
+        for (int i = 0; i < 20000; i++) {
+            scaler.frame(scaler.factor() > 0.95f ? 25f : 16.7f, 16.7f);
+            if (scaler.factor() != before) { changes++; before = scaler.factor(); }
+        }
+        check("la resolución no oscila (" + changes + " cambios)", changes <= 3);
+
+        byte[] shade = GroundShade.make(g.arena);
+        int size = GroundShade.SIZE;
+        int open = shade[(int) ((10.5f / 42 + 0.5f) * size) * size + (int) ((0 / 42f + 0.5f) * size)] & 255;
+        int wall = shade[(int) ((0.6f / 42 + 0.5f) * size) * size + (int) ((0 / 42f + 0.5f) * size)] & 255;
+        check("el suelo se oscurece junto a los muros (" + wall + " / " + open + ")", wall < open - 20);
+
+        endOfMatch(GameMode.TEAM, false);
+        endOfMatch(GameMode.SOLO, false);
+        endOfMatch(GameMode.ZONES, true);
+    }
+
+    private static void endOfMatch(GameMode mode, boolean lose) {
+        Game g = new Game(5);
+        g.config.mode = mode;
+        g.restart();
+        Scene scene = new Scene();
+        run(g, 300);
+        for (Soldier s : g.soldiers) s.protection = 0;
+        g.damage(g.soldiers[5], 999, g.soldiers[1], false);
+        g.teamScore[lose ? 1 : 0] = 9999;
+        g.sounds.clear();
+        g.update(1f / 60f);
+        boolean jingle = false;
+        for (int i = 0; i < g.sounds.size; i++) {
+            jingle |= g.sounds.ids[i] == (lose ? SoundQueue.DEFEAT : SoundQueue.VICTORY);
+        }
+        boolean finite = true;
+        for (int frame = 0; frame < 300; frame++) {
+            g.update(1f / 60f);
+            g.sounds.clear();
+            scene.compose(g, 2.2f);
+            for (float v : scene.eye) finite &= Float.isFinite(v) && Math.abs(v) < 40;
+            for (Scene.Batch[] pass : scene.batches) {
+                for (Scene.Batch batch : pass) {
+                    for (int i = 0; i < batch.count * Scene.INSTANCE; i++) finite &= Float.isFinite(batch.data[i]);
+                }
+            }
+        }
+        HudState hud = new HudState();
+        hud.copy(g);
+        boolean sorted = hud.board;
+        for (int i = 1; i < 8; i++) sorted &= hud.boardKills[i - 1] >= hud.boardKills[i];
+        check(mode.label + ": final con música, tabla ordenada y animación sin errores",
+                g.state == GameState.ENDED && g.focus != null && jingle && finite && sorted);
     }
 
     /** Modelos, texturas y composición de la escena, sin necesidad de OpenGL. */

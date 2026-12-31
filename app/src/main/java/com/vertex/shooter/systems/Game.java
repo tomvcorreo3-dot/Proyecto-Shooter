@@ -14,6 +14,7 @@ import com.vertex.shooter.weapons.Arsenal;
 import com.vertex.shooter.weapons.Bolt;
 import com.vertex.shooter.weapons.Grenade;
 import com.vertex.shooter.weapons.Perk;
+import com.vertex.shooter.weapons.ReloadCues;
 import com.vertex.shooter.weapons.Weapon;
 import com.vertex.shooter.weapons.WeaponType;
 import java.util.Random;
@@ -44,6 +45,16 @@ public final class Game {
     public final Strike[] strikes = new Strike[8];
     public final Zone[] zones = new Zone[3];
     public final Bolt[] bolts = new Bolt[12];
+    public final Decals decals = new Decals();
+    /** Últimos golpes recibidos, para señalar en pantalla de dónde venían. */
+    public final float[] hurtX = new float[4], hurtZ = new float[4], hurtTime = new float[4];
+    /** Luz de la última explosión, aviso de baja, avión de apoyo y final de partida. */
+    public final float[] blast = new float[3];
+    public float blastTime, killTime, jetTime, jetZ, endTime, landKick, kickSide, ghostHealth;
+    public String killName = "";
+    public boolean killHead;
+    /** Quién te eliminó y en quién se fija la cámara al terminar. */
+    public Soldier killer, focus;
     /** Valores solo para animar la vista. */
     public float clock, swapTime, adsBlend, swayX, swayY;
     public final Menu menu = new Menu();
@@ -63,7 +74,10 @@ public final class Game {
     private final BotBrain.Action action = new BotBrain.Action();
     private final Random random;
     private float speedScale = 1f;
-    private int boltSerial;
+    private int boltSerial, hurtSlot, cue;
+    private float heartbeat, confettiTime, emptyWait;
+    private Weapon cueWeapon;
+    private final float[] normal = new float[3];
 
     public Game(long seed) {
         random = new Random(seed);
@@ -104,6 +118,13 @@ public final class Game {
         for (Zone z : zones) z.reset();
         for (Bolt b : bolts) b.active = false;
         swapTime = adsBlend = swayX = swayY = 0;
+        decals.clear();
+        for (int i = 0; i < hurtTime.length; i++) hurtTime[i] = 0;
+        blastTime = killTime = jetTime = endTime = landKick = kickSide = 0;
+        heartbeat = confettiTime = emptyWait = 0;
+        killer = focus = null;
+        cueWeapon = null;
+        ghostHealth = player.health;
         for (int i = 0; i < FEED; i++) { feed[i] = null; feedTime[i] = 0; }
         particles.clear();
         input.reset();
@@ -143,6 +164,10 @@ public final class Game {
             grenadeCount = 2;
             arsenal.refill();
             swapTime = 0;
+            killer = null;
+            landKick = 0;
+            ghostHealth = s.health;
+            for (int i = 0; i < hurtTime.length; i++) hurtTime[i] = 0;
             input.clearAim();
         }
     }
@@ -175,11 +200,25 @@ public final class Game {
         bannerTime = Math.max(0, bannerTime - dt);
         for (int i = 0; i < FEED; i++) feedTime[i] = Math.max(0, feedTime[i] - dt);
         particles.update(dt);
+        decals.update(dt);
+        blastTime = Math.max(0, blastTime - dt);
+        killTime = Math.max(0, killTime - dt);
+        jetTime = Math.max(0, jetTime - dt);
+        emptyWait = Math.max(0, emptyWait - dt);
+        landKick = Math.max(0, landKick - dt * 4);
+        for (int i = 0; i < hurtTime.length; i++) hurtTime[i] = Math.max(0, hurtTime[i] - dt);
         for (Soldier s : soldiers) {
             s.hitFlash = Math.max(0, s.hitFlash - dt);
+            s.kick = Math.max(0, s.kick - dt * 8);
+            s.flinch = Math.max(0, s.flinch - dt * 4);
+            s.throwing = Math.max(0, s.throwing - dt);
+            s.age += dt;
             if (!s.alive()) s.deathTime += dt;
         }
-        if (state == GameState.ENDED) return;
+        if (state == GameState.ENDED) {
+            celebrate(dt);
+            return;
+        }
 
         timeLeft -= dt;
         uavTime = Math.max(0, uavTime - dt);
@@ -202,13 +241,30 @@ public final class Game {
             }
         }
         if (mode == GameMode.ZONES) updateZones(dt);
+        // La barra de vida perdida baja poco a poco.
+        ghostHealth = Math.max(player.health, ghostHealth - dt * 60);
+        if (player.alive() && player.health < 35) {
+            heartbeat -= dt;
+            if (heartbeat <= 0) {
+                heartbeat = 0.6f + player.health * 0.012f;
+                sounds.push(SoundQueue.HEARTBEAT, 0.9f);
+            }
+        } else heartbeat = 0;
         if (teamScore[0] >= mode.scoreLimit || teamScore[1] >= mode.scoreLimit || timeLeft <= 0) finish();
     }
 
     private void animate(float dt) {
         for (Soldier s : soldiers) {
-            float speed = (float) Math.hypot(s.x - s.lastX, s.z - s.lastZ) / Math.max(dt, 1e-4f);
-            s.moving += (Math.min(1f, speed / 3f) - s.moving) * Math.min(1f, dt * 10);
+            float vx = (s.x - s.lastX) / Math.max(dt, 1e-4f), vz = (s.z - s.lastZ) / Math.max(dt, 1e-4f);
+            float speed = (float) Math.hypot(vx, vz);
+            float blend = Math.min(1f, dt * 10);
+            s.moving += (Math.min(1f, speed / 3f) - s.moving) * blend;
+            // Las piernas siguen la dirección real: de lado o hacia atrás no "patinan".
+            float sin = (float) Math.sin(s.viewYaw), cos = (float) Math.cos(s.viewYaw);
+            float ahead = Math.max(-1f, Math.min(1f, (-vx * sin - vz * cos) / 3f));
+            float sideways = Math.max(-1f, Math.min(1f, (vx * cos - vz * sin) / 3f));
+            s.moveForward += (ahead - s.moveForward) * blend;
+            s.moveSide += (sideways - s.moveSide) * blend;
             s.lastX = s.x;
             s.lastZ = s.z;
             // La vista gira suavemente hacia donde apunta el combatiente.
@@ -250,8 +306,14 @@ public final class Game {
         int amount = config.quality.particlesPerImpact;
         particles.fire(b.x, b.y, b.z, amount * 2, 0.28f, 0.25f, 0.85f, 1f);
         particles.burst(b.x, b.y, b.z, amount * 2, 0.55f, 0.95f, 1f);
+        if (direct == null) {
+            arena.normalAt(b.x, b.y, b.z, normal);
+            decals.add(Decals.PLASMA, b.x, b.y, b.z, normal, 0.7f);
+            particles.sparks(b.x, b.y, b.z, normal, amount, 0.4f, 0.95f, 1f);
+        }
+        particles.ring(b.x, b.y, b.z, Bolt.SPLASH * 0.8f, 0.2f, 0.7f, 0.9f);
         float pd = (float) Math.hypot(b.x - player.x, b.z - player.z);
-        sounds.push(SoundQueue.BOLT_HIT, 1f / (1f + pd * 0.06f));
+        sounds.push(SoundQueue.BOLT_HIT, 1f / (1f + pd * 0.06f), pan(b.x, b.z));
         boolean hit = false;
         if (direct != null && direct.protection <= 0) {
             boolean head = direct.isHead(b.y);
@@ -313,6 +375,7 @@ public final class Game {
             s.respawnTimer -= dt;
             if (s.respawnTimer <= 0) {
                 respawn(s);
+                if (s == player) sounds.push(SoundQueue.RESPAWN, 0.7f);
                 for (BotBrain b : brains) if (b.self == s) b.reset();
             }
             return;
@@ -333,9 +396,22 @@ public final class Game {
         aiming = frame.aim && player.slide <= 0;
         float look = config.sensitivity;
         if (aiming) look *= arsenal.current().type == WeaponType.SNIPER ? 0.25f : 0.55f;
-        float strideBefore = player.stride;
+        float strideBefore = player.stride, slideBefore = player.slide, fall = player.vy;
+        boolean wasGrounded = player.grounded;
         player.update(frame, dt, look, speedScale, arena);
-        if ((int) (player.stride / 2.1f) != (int) (strideBefore / 2.1f)) sounds.push(SoundQueue.STEP, 0.45f);
+        if ((int) (player.stride / 2.1f) != (int) (strideBefore / 2.1f)) {
+            sounds.push(SoundQueue.STEP, player.sprinting ? 0.6f : 0.4f);
+        }
+        if (wasGrounded && !player.grounded && player.vy > 1f) sounds.push(SoundQueue.JUMP, 0.6f);
+        if (!wasGrounded && player.grounded && fall < -4f) {
+            landKick = Math.min(1f, -fall / 8f);
+            sounds.push(SoundQueue.LAND, 0.4f + landKick * 0.5f);
+            particles.smoke(player.x, player.y + 0.05f, player.z, 3, 0.18f);
+        }
+        if (slideBefore <= 0 && player.slide > 0) sounds.push(SoundQueue.SLIDE, 0.8f);
+        if (player.slide > 0 && ((int) (player.slide * 14) != (int) (slideBefore * 14))) {
+            particles.smoke(player.x, player.y + 0.05f, player.z, 1, 0.16f);
+        }
 
         if (frame.swap) {
             arsenal.swap();
@@ -343,16 +419,18 @@ public final class Game {
             sounds.push(SoundQueue.SWAP, 0.7f);
         }
         Weapon w = arsenal.current();
-        boolean wasReloading = w.isReloading();
         if (frame.reload) w.startReload();
         boolean assisted = config.autoFire && enemyInSight();
         if (arsenal.update(dt, frame.fire || assisted, assisted)) shoot();
-        if (!wasReloading && arsenal.current().isReloading()) {
-            sounds.push(arsenal.current().type == WeaponType.WINGS ? SoundQueue.RELOAD_WINGS : SoundQueue.RELOAD, 0.8f);
+        else if (frame.fire && emptyWait <= 0 && w.ammo == 0 && w.reserve == 0) {
+            emptyWait = 0.35f;
+            sounds.push(SoundQueue.EMPTY, 0.8f);
         }
+        reloadSounds(arsenal.current());
 
         if (frame.grenade && grenadeCount > 0 && throwGrenade(player, player.yaw, player.pitch, 14f)) {
             grenadeCount--;
+            sounds.push(SoundQueue.THROW, 0.8f);
         }
         if (frame.uav && uavReady) {
             uavReady = false;
@@ -363,6 +441,31 @@ public final class Game {
             strikeReady = false;
             callStrike();
         }
+    }
+
+    /** Cada pieza de la recarga suena cuando la animación llega a ese punto. */
+    private void reloadSounds(Weapon w) {
+        if (!w.isReloading()) {
+            cueWeapon = null;
+            return;
+        }
+        if (w != cueWeapon) {
+            cueWeapon = w;
+            cue = 0;
+        }
+        float[] at = ReloadCues.times(w.type);
+        while (cue < at.length && w.reloadProgress() >= at[cue]) {
+            sounds.push(ReloadCues.sounds(w.type)[cue], 0.85f);
+            cue++;
+        }
+    }
+
+    /** De qué lado suena algo que está en (x, z), de -1 a 1. */
+    private float pan(float x, float z) {
+        float dx = x - player.x, dz = z - player.z;
+        float d = (float) Math.hypot(dx, dz);
+        if (d < 0.5f) return 0;
+        return (float) (dx * Math.cos(player.yaw) - dz * Math.sin(player.yaw)) / d * 0.8f;
     }
 
     private boolean enemyInSight() {
@@ -386,6 +489,7 @@ public final class Game {
         shotsFired++;
         muzzleFlash = 0.05f;
         recoil = 1f;
+        kickSide = random.nextFloat() * 2 - 1;
         player.reveal = 1.5f;
         player.protection = 0;
         sounds.push(type.sound, 0.8f);
@@ -421,7 +525,13 @@ public final class Game {
             particles.shot(ox, oy - 0.15f, oz, hx, hy, hz, 1f, 0.85f, 0.4f, true);
             int amount = Math.max(2, config.quality.particlesPerImpact / (type.pellets > 1 ? 3 : 1));
             if (victim == null) {
-                if (best < 70f) particles.burst(hx, hy, hz, amount, 0.8f, 0.75f, 0.6f);
+                if (best < 70f) {
+                    arena.normalAt(hx, hy, hz, normal);
+                    decals.add(Decals.HOLE, hx, hy, hz, normal, type == WeaponType.SNIPER ? 0.2f : 0.11f);
+                    particles.sparks(hx, hy, hz, normal, amount / 2 + 1, 1f, 0.75f, 0.3f);
+                    particles.burst(hx, hy, hz, amount / 2, 0.8f, 0.75f, 0.6f);
+                    particles.smoke(hx + normal[0] * 0.08f, hy + normal[1] * 0.08f, hz + normal[2] * 0.08f, 1, 0.09f);
+                }
                 continue;
             }
             boolean head = victim.isHead(hy);
@@ -447,6 +557,9 @@ public final class Game {
 
     private void callStrike() {
         announce("ATAQUE AÉREO EN CAMINO");
+        jetTime = 2.6f;
+        jetZ = player.z * 0.3f - 4f;
+        sounds.push(SoundQueue.JET, 1f);
         int n = 0;
         for (Soldier s : soldiers) {
             if (s.side == player.side || !s.alive()) continue;
@@ -468,8 +581,15 @@ public final class Game {
         particles.fire(x, y, z, amount * 3, 0.7f, 1f, 0.55f, 0.12f);
         particles.smoke(x, y + 0.3f, z, amount + 4, 0.55f);
         particles.burst(x, y, z, amount * 4, 0.35f, 0.3f, 0.25f);
+        particles.ring(x, 0.08f, z, radius * 0.75f, 1f, 0.6f, 0.2f);
+        if (y < 1.5f) {
+            normal[0] = 0; normal[1] = 1; normal[2] = 0;
+            decals.add(Decals.SCORCH, x, 0.01f, z, normal, radius * 0.55f);
+        }
+        blast[0] = x; blast[1] = y + 0.4f; blast[2] = z;
+        blastTime = 0.35f;
         float pd = (float) Math.hypot(x - player.x, z - player.z);
-        sounds.push(SoundQueue.EXPLOSION, 1f / (1f + pd * 0.05f));
+        sounds.push(SoundQueue.EXPLOSION, 1f / (1f + pd * 0.05f), pan(x, z));
         shake = Math.max(shake, Math.max(0, 1f - pd / 14f));
         for (Soldier s : soldiers) {
             // Sin fuego amigo, pero la propia granada sí hiere.
@@ -478,6 +598,8 @@ public final class Game {
             float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (d >= radius || !arena.lineOfSight(x, y, z, s.x, s.y + s.height * 0.7f, s.z)) continue;
             damage(s, Math.round(power * (1f - d / radius * 0.7f)), owner, false);
+            push(s, x, z);
+            if (s == player) noteHurt(x, z);
         }
     }
 
@@ -487,8 +609,11 @@ public final class Game {
         victim.health = Math.max(0, victim.health - amount);
         victim.hitFlash = 0.12f;
         victim.sinceHurt = 0;
+        victim.flinch = 1f;
+        push(victim, attacker.x, attacker.z);
         if (victim == player) {
             hurtFlash = 0.35f;
+            if (attacker != player) noteHurt(attacker.x, attacker.z);
             sounds.push(SoundQueue.HURT, 0.6f);
         } else {
             for (BotBrain b : brains) if (b.self == victim) b.alert(attacker.x, attacker.z);
@@ -507,6 +632,7 @@ public final class Game {
         pushFeed(attacker.name + (head ? "  ◎▸  " : "  ▸  ") + victim.name, attacker.team);
         if (victim == player) {
             streak = 0;
+            killer = attacker == player ? null : attacker;
             input.clearAim();
         }
         if (attacker == victim) return;
@@ -521,7 +647,11 @@ public final class Game {
         streak++;
         profile.kills++;
         matchXp += head ? 150 : 100;
+        killTime = 1.8f;
+        killName = victim.name;
+        killHead = head;
         sounds.push(SoundQueue.KILL, 0.8f);
+        if (head) sounds.push(SoundQueue.HEADSHOT, 0.8f);
         if (head) announce("TIRO A LA CABEZA");
         if (streak == UAV_STREAK) { uavReady = true; announce("RACHA 3: RADAR LISTO"); sounds.push(SoundQueue.STREAK, 1f); }
         if (streak == STRIKE_STREAK) { strikeReady = true; announce("RACHA 5: ATAQUE AÉREO LISTO"); sounds.push(SoundQueue.STREAK, 1f); }
@@ -535,14 +665,22 @@ public final class Game {
             if (!bot.alive()) continue;
             if (brain.needsGoal()) chooseGoal(brain, i);
             Difficulty skill = bot.team == Soldier.ENEMY ? enemySkill : Difficulty.NORMAL;
+            float stepBefore = bot.walkPhase;
             brain.update(soldiers, skill, dt, action);
-            if (action.grenade) throwGrenade(bot, bot.yaw, 0.15f, 10f);
+            aimAt(bot, action.target, dt);
+            if ((int) (bot.walkPhase / Math.PI) != (int) (stepBefore / Math.PI) && bot.moving > 0.3f) {
+                float near = (float) Math.hypot(bot.x - player.x, bot.z - player.z);
+                if (near < 13f) sounds.push(SoundQueue.STEP, 0.35f * (1f - near / 13f), pan(bot.x, bot.z));
+            }
+            if (action.grenade && throwGrenade(bot, bot.yaw, 0.15f, 10f)) bot.throwing = 0.5f;
             if (!action.shot) continue;
             Soldier t = action.target;
             bot.reveal = 1.5f;
             bot.protection = 0;
+            bot.kick = 1f;
             float pd = (float) Math.hypot(bot.x - player.x, bot.z - player.z);
-            sounds.push(SoundQueue.SHOT_FAR, 0.9f / (1f + pd * 0.12f));
+            sounds.push(SoundQueue.SHOT_FAR, 0.9f / (1f + pd * 0.12f), pan(bot.x, bot.z));
+            if (t == player && !action.hit) sounds.push(SoundQueue.WHIZ, 0.7f, pan(bot.x, bot.z));
             float tx = t.x, ty = t.y + t.height * 0.65f, tz = t.z;
             if (!action.hit) { // el fallo pasa visiblemente a un lado
                 tx += random.nextBoolean() ? 0.9f : -0.9f;
@@ -555,6 +693,45 @@ public final class Game {
             particles.shot(bot.x + 0.12f * cos - 0.9f * sin, bot.y + 1.26f, bot.z - 0.12f * sin - 0.9f * cos,
                     tx, ty, tz, enemy ? 1f : 0.7f, enemy ? 0.3f : 0.8f, enemy ? 0.2f : 1f, false);
             if (action.hit) damage(t, skill.damage, bot, false);
+        }
+    }
+
+    /** El bot sube o baja el fusil según la altura de a quién dispara. */
+    private void aimAt(Soldier bot, Soldier target, float dt) {
+        if (target != null) {
+            float d = (float) Math.hypot(target.x - bot.x, target.z - bot.z);
+            float pitch = (float) Math.atan2(target.y + target.height * 0.65f - bot.y - 1.26f, Math.max(0.5f, d));
+            bot.aimPitch += (pitch - bot.aimPitch) * Math.min(1f, dt * 30);
+        } else if (bot.kick <= 0 && bot.sinceHurt > 1f) bot.aimPitch -= bot.aimPitch * Math.min(1f, dt * 1.5f);
+    }
+
+    /** Apunta hacia dónde empuja un golpe que viene de (x, z): decide hacia qué lado cae. */
+    private static void push(Soldier s, float x, float z) {
+        float dx = s.x - x, dz = s.z - z, d = (float) Math.hypot(dx, dz);
+        if (d < 0.01f) return;
+        s.hitX = dx / d;
+        s.hitZ = dz / d;
+    }
+
+    private void noteHurt(float x, float z) {
+        hurtX[hurtSlot] = x;
+        hurtZ[hurtSlot] = z;
+        hurtTime[hurtSlot] = 1.4f;
+        hurtSlot = (hurtSlot + 1) % hurtTime.length;
+    }
+
+    /** Tras el final: el tiempo sigue para las animaciones y caen papelillos si ganaste. */
+    private void celebrate(float dt) {
+        endTime += dt;
+        for (Soldier s : soldiers) {
+            s.moving *= Math.max(0, 1 - dt * 8);
+            s.moveForward *= Math.max(0, 1 - dt * 8);
+            s.moveSide *= Math.max(0, 1 - dt * 8);
+        }
+        confettiTime -= dt;
+        if (winner == Soldier.ALLY && endTime < 4f && confettiTime <= 0 && focus != null) {
+            confettiTime = 0.12f;
+            particles.confetti(focus.x, 3.4f, focus.z, config.quality.particlesPerImpact);
         }
     }
 
@@ -653,11 +830,29 @@ public final class Game {
         for (Strike s : strikes) s.active = false;
         int a = (int) teamScore[0], e = (int) teamScore[1];
         winner = a > e ? Soldier.ALLY : e > a ? Soldier.ENEMY : -1;
+        endTime = 0;
+        focus = star();
+        sounds.push(winner == Soldier.ALLY ? SoundQueue.VICTORY : SoundQueue.DEFEAT, 0.9f);
         matchXp += winner == Soldier.ALLY ? 500 : 150;
         profile.xp += matchXp;
         profile.matches++;
         if (winner == Soldier.ALLY) profile.wins++;
         profileDirty = true;
+    }
+
+    public boolean onWinningSide(Soldier s) {
+        if (mode == GameMode.SOLO) return winner == Soldier.ALLY ? s == player : s != player;
+        return s.team == winner;
+    }
+
+    /** El protagonista del final: el mejor combatiente en pie del bando ganador. */
+    private Soldier star() {
+        Soldier best = null;
+        for (Soldier s : soldiers) {
+            if (!s.alive()) continue;
+            if ((winner < 0 || onWinningSide(s)) && (best == null || s.kills > best.kills)) best = s;
+        }
+        return best != null ? best : player;
     }
 
     public void pause() {

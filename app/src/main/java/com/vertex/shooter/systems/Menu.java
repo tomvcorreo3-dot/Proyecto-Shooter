@@ -2,6 +2,7 @@ package com.vertex.shooter.systems;
 
 import com.vertex.shooter.core.GameConfig;
 import com.vertex.shooter.core.GameState;
+import com.vertex.shooter.core.SoundQueue;
 import com.vertex.shooter.optimization.QualityProfile;
 import com.vertex.shooter.weapons.Perk;
 import com.vertex.shooter.weapons.WeaponType;
@@ -124,6 +125,7 @@ public final class Menu {
             else if (i == 2) page = Page.LOADOUT;
             else if (i == 3) page = Page.SETTINGS;
         }
+        g.sounds.push(SoundQueue.CLICK, 0.7f);
         g.profileDirty = true;
     }
 

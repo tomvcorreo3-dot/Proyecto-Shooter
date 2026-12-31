@@ -21,6 +21,12 @@ public class Soldier extends Body {
     public int health = 100, maxHealth = 100, kills, deaths;
     /** Para animar: posición anterior y cuánto se está moviendo (0 a 1). */
     public float lastX, lastZ, moving;
+    /** Avance y desplazamiento lateral respecto a donde mira, de -1 a 1. */
+    public float moveForward, moveSide;
+    /** Inclinación al apuntar, retroceso, sacudida al recibir, lanzamiento y tiempo desde que apareció. */
+    public float aimPitch, kick, flinch, throwing, age = 10;
+    /** Dirección (en el mundo) en la que empujó el último impacto. */
+    public float hitX, hitZ;
 
     public Soldier(int team, String name) {
         super(0.35f, STAND);
@@ -35,6 +41,7 @@ public class Soldier extends Body {
         yaw = viewYaw = facing;
         walkPhase = hitFlash = deathTime = respawnTimer = reveal = regen = 0;
         sinceHurt = 10;
+        moveForward = moveSide = aimPitch = kick = flinch = throwing = age = hitX = hitZ = 0;
         protection = 1.5f;
         health = maxHealth = hp;
     }

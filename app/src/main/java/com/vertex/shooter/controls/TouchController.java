@@ -16,6 +16,9 @@ public final class TouchController {
 
     /** Desplazamiento del joystick en [-1, 1], para dibujarlo. */
     public float knobX, knobY;
+    /** El joystick flota: su centro va donde se apoya el dedo. */
+    public float stickX, stickY;
+    public boolean stickHeld;
     /** Los botones de racha solo responden cuando se ven. */
     public boolean uavVisible, strikeVisible;
 
@@ -47,6 +50,13 @@ public final class TouchController {
         else if (strikeVisible && press(id, layout.strike, x, y)) input.pressStrike();
         else if (x < layout.width * 0.4f && y > layout.height * 0.35f && !has(Role.STICK)) {
             roles[id] = Role.STICK;
+            // Sobre el joystick dibujado funciona como siempre. Fuera de él, el centro va bajo el
+            // dedo (sin salirse de la pantalla): así no hay tirón al empezar a andar.
+            float r = layout.stick.r;
+            boolean onStick = layout.stick.contains(x, y);
+            stickX = onStick ? layout.stick.x : Math.max(layout.left + r, x);
+            stickY = onStick ? layout.stick.y : Math.min(layout.bottom - r, y);
+            stickHeld = true;
             stick(x, y);
         } else roles[id] = Role.LOOK;
         return false;
@@ -68,7 +78,7 @@ public final class TouchController {
         Role role = roles[id];
         roles[id] = Role.NONE;
         held[id] = null;
-        if (role == Role.STICK) { knobX = knobY = 0; input.setMove(0, 0); }
+        if (role == Role.STICK) { knobX = knobY = 0; stickHeld = false; input.setMove(0, 0); }
         if (role == Role.FIRE && !has(Role.FIRE)) input.setFire(false);
     }
 
@@ -80,6 +90,7 @@ public final class TouchController {
     public void releaseAll() {
         for (int i = 0; i < MAX; i++) { roles[i] = Role.NONE; held[i] = null; }
         knobX = knobY = 0;
+        stickHeld = false;
         input.setMove(0, 0);
         input.setFire(false);
     }
@@ -96,8 +107,8 @@ public final class TouchController {
     }
 
     private void stick(float x, float y) {
-        float dx = (x - layout.stick.x) / layout.stick.r;
-        float dy = (y - layout.stick.y) / layout.stick.r;
+        float dx = (x - stickX) / layout.stick.r;
+        float dy = (y - stickY) / layout.stick.r;
         float len = (float) Math.sqrt(dx * dx + dy * dy);
         if (len > 1) { dx /= len; dy /= len; len = 1; }
         knobX = dx;

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Una V que termina en vértice bajo una mira. -->
+    <path android:fillColor="#FFB83D" android:pathData="M28,34L42,34L54,62L66,34L80,34L58,80L50,80z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M51,26h6v12h-6z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54,42m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

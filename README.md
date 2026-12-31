@@ -1,4 +1,4 @@
-# Vértice: shooter 3D horizontal para Android (v0.5)
+# Vértice: shooter 3D horizontal para Android (v0.6)
 
 Java + OpenGL ES 3.0, sin librerías externas ni editor visual. Mínimo Android 8.0 (API 26).
 
@@ -20,6 +20,11 @@ No sirve para publicar en tiendas.
 - Minimapa, registro de bajas, reaparición y sonidos sintetizados por código.
 - Arma especial «Alas de Libertad»: proyectil de energía con daño en área y sonidos propios.
 - Texturas, cielo, sombras, soldados articulados, armas en primera persona y menús, todo generado por código.
+- Sombras en movimiento, sombra de contacto en el suelo, marcas de impacto, chispas y ondas de explosión.
+- Soldados que andan en cualquier dirección, apuntan, retroceden, caen según de dónde viene el golpe,
+  celebran o se rinden; cámara de muerte y de final de partida con tabla de resultados.
+- Sonidos de recarga sincronizados, pasos, impactos, silbido de balas, latido, ambiente y menús, con dirección.
+- Indicador de dirección del daño, avisos de recarga y resolución automática si el teléfono va justo.
 
 No incluye multijugador en línea.
 
@@ -38,4 +43,6 @@ conviene sustituirlo por un diseño propio.
 
 ## Verificación
 
-`sh tests/run.sh` prueba la lógica, incluidas partidas completas entre bots.
+`sh tests/run.sh` prueba la lógica, incluidas partidas completas entre bots. Además, cada cambio se
+prueba en un Android emulado (`.github/emulator-test.sh`): las capturas y el registro quedan en la
+rama `pruebas-emulador`, y la APK solo se publica si no hay cierres ni bloqueos.

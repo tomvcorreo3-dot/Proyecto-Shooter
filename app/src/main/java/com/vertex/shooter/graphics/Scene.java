@@ -5,6 +5,7 @@ import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.levels.Arena;
 import com.vertex.shooter.optimization.Frustum;
 import com.vertex.shooter.player.Player;
+import com.vertex.shooter.systems.Decals;
 import com.vertex.shooter.systems.Game;
 import com.vertex.shooter.systems.GameMode;
 import com.vertex.shooter.systems.Menu;
@@ -39,8 +40,14 @@ public final class Scene {
     public final float[] eye = new float[3], right = new float[3], up = new float[3], forward = new float[3],
             flashPos = new float[3], flashColor = new float[3];
 
+    /** Cámara del sol para las sombras de lo que se mueve, centrada donde mira el jugador. */
+    public final Mat4 dynamicLight = new Mat4();
+    private static final float DYNAMIC_HALF = 18f;
+
     private final Mat4 proj = new Mat4(), view = new Mat4(), a = new Mat4(), b = new Mat4(), c = new Mat4(),
-            id = new Mat4();
+            id = new Mat4(), sunView = new Mat4(), sunProj = new Mat4();
+    private final SoldierRig rig = new SoldierRig(this);
+    private float slideBlend;
     private final float[] casingAge = new float[8];
     private int lastShots, nextCasing;
     private float lastClock;
@@ -60,6 +67,12 @@ public final class Scene {
     public Scene() {
         for (Batch[] pass : batches) for (int i = 0; i < pass.length; i++) pass[i] = new Batch();
         Arrays.fill(casingAge, 10f);
+    }
+
+    /** Mallas que proyectan sombra móvil. */
+    public static boolean castsShadow(int mesh) {
+        return (mesh >= HEAD && mesh <= FOREARM) || mesh == GRENADE || mesh == BOMB
+                || mesh == WEAPON + WeaponType.RIFLE.ordinal();
     }
 
     public static Mesh[] buildMeshes(Arena arena, Mesh wings) {
@@ -86,7 +99,7 @@ public final class Scene {
         return m;
     }
 
-    private void add(int pass, int mesh, Mat4 model, float r, float g, float bl, float extra) {
+    void add(int pass, int mesh, Mat4 model, float r, float g, float bl, float extra) {
         Batch batch = batches[pass][mesh];
         if ((batch.count + 1) * INSTANCE > batch.data.length) {
             batch.data = Arrays.copyOf(batch.data, batch.data.length * 2);
@@ -100,7 +113,7 @@ public final class Scene {
     }
 
     /** Caja, esfera o disco sueltos. */
-    private void shape(int pass, int mesh, float x, float y, float z, float sx, float sy, float sz,
+    void shape(int pass, int mesh, float x, float y, float z, float sx, float sy, float sz,
                        float yaw, float pitch, float r, float g, float bl, float extra) {
         c.identity().translate(x, y, z).rotateY(yaw).rotateX(pitch).scale(sx, sy, sz);
         add(pass, mesh, c, r, g, bl, extra);
@@ -116,13 +129,21 @@ public final class Scene {
         frustum.set(viewProj.m);
         add(SOLID, WORLD, id.identity(), 1, 1, 1, 0);
         if (game.mode == GameMode.ZONES && !menu) for (int i = 0; i < 3; i++) zone(game, game.zones[i]);
-        for (Soldier s : game.soldiers) if (s != game.player) soldier(game, s);
+        boolean over = game.state == GameState.ENDED;
+        for (int i = 0; i < game.soldiers.length; i++) {
+            Soldier s = game.soldiers[i];
+            if (s != game.player || over) rig.draw(game, s, i);
+        }
         // El arma va antes que las balas porque decide dónde está su boca.
         if (menu) {
             if (game.menu.page == Menu.Page.LOADOUT) preview(game);
-        } else viewModel(game, dt);
+        } else if (!over) viewModel(game, dt);
+        else for (int i = 0; i < 3; i++) muzzle[i] = eye[i] + forward[i];
+        decals(game);
         projectiles(game);
         particles(game);
+        if (game.jetTime > 0 && !menu) jet(game);
+        sunCamera(menu);
     }
 
     private void camera(Game game, float aspect, boolean menu) {
@@ -136,18 +157,46 @@ public final class Scene {
             yaw = (float) Math.atan2(eye[0], eye[2]);
             pitch = -0.36f;
             fov = 58;
+        } else if (game.state == GameState.ENDED && game.focus != null) {
+            // Final: la cámara rodea al protagonista y lo deja a la derecha de la tabla.
+            Soldier f = game.focus;
+            float angle = f.viewYaw + 0.5f - game.endTime * 0.16f;
+            float dx = (float) -Math.sin(angle), dz = (float) -Math.cos(angle);
+            float back = 3.6f + 0.8f * (float) Math.exp(-game.endTime * 1.4f);
+            float distance = Math.max(1.2f, game.arena.raycast(f.x, f.y + 1.5f, f.z, dx, 0.12f, dz, back + 0.3f) - 0.3f);
+            eye[0] = f.x + dx * distance;
+            eye[1] = f.y + 1.5f + 0.12f * distance;
+            eye[2] = f.z + dz * distance;
+            fov = 52;
+            yaw = (float) (Math.atan2(dx, dz) + Math.atan(Math.tan(Math.toRadians(fov) / 2) * aspect * 0.46));
+            pitch = (float) -Math.atan2(eye[1] - f.y - 1.05f, distance);
         } else {
             eye[0] = p.x;
-            eye[1] = p.alive() ? p.eyeY() : Math.max(0.35f, p.eyeY() - p.deathTime * 2.5f);
+            eye[1] = p.alive() ? p.eyeY() - game.landKick * 0.11f
+                    : Math.max(0.35f, p.eyeY() - p.deathTime * 2.2f);
             eye[2] = p.z;
             yaw = p.yaw;
             pitch = p.pitch;
+            if (p.alive()) {
+                // Leve vaivén de la cabeza al andar.
+                eye[1] += (float) Math.sin(bobPhase * 2) * 0.016f * walkBlend * (1 - game.adsBlend);
+            }
             float base;
             // Correr abre el campo de visión de forma gradual.
             base = 62f + 6f * sprintBlend;
             fov = base + (game.arsenal.current().type.aimFov - base) * game.adsBlend;
             // Sacudida por explosiones e inclinación al deslizarse.
-            roll = game.shake * (float) Math.sin(game.clock * 60f) * 0.045f + (p.slide > 0 ? -0.07f : 0f);
+            roll = game.shake * (float) Math.sin(game.clock * 60f) * 0.045f - 0.07f * slideBlend;
+            if (!p.alive()) {
+                // Al caer, la cámara se ladea y busca a quien disparó.
+                float turn = smooth(p.deathTime, 0.15f, 1.1f);
+                if (game.killer != null) {
+                    float to = (float) Math.atan2(p.x - game.killer.x, p.z - game.killer.z);
+                    yaw += (float) Math.IEEEremainder(to - yaw, Math.PI * 2) * turn;
+                    pitch += (0.02f - pitch) * turn;
+                }
+                roll += 0.28f * smooth(p.deathTime, 0, 0.45f);
+            }
         }
         proj.perspective(fov, aspect, 0.06f, 220f);
         view.identity().rotateZ(roll).rotateX(-pitch).rotateY(-yaw).translate(-eye[0], -eye[1], -eye[2]);
@@ -181,6 +230,54 @@ public final class Scene {
             flashColor[1] = 1.8f;
             flashColor[2] = 2.4f;
         }
+        if (!menu && game.blastTime > 0) { // fogonazo de la explosión
+            float k = game.blastTime / 0.35f;
+            System.arraycopy(game.blast, 0, flashPos, 0, 3);
+            flashColor[0] = 9f * k;
+            flashColor[1] = 5f * k;
+            flashColor[2] = 2f * k;
+        }
+    }
+
+    private void sunCamera(boolean menu) {
+        float cx = menu ? 0 : eye[0] + forward[0] * 11f, cz = menu ? 0 : eye[2] + forward[2] * 11f;
+        float[] sun = Shaders.SUN;
+        sunView.lookAt(cx + sun[0] * 30, sun[1] * 30, cz + sun[2] * 30, cx, 0, cz);
+        dynamicLight.mul(sunProj.ortho(menu ? 24 : DYNAMIC_HALF, 4, 62), sunView);
+    }
+
+    private void decals(Game game) {
+        for (Decals.D d : game.decals.pool) {
+            if (!d.active || !frustum.sphereVisible(d.x, d.y, d.z, d.size)) continue;
+            float fade = Math.min(1f, d.life / 2f);
+            float size = d.size;
+            float x = d.x + d.nx * 0.012f, y = d.y + d.ny * 0.012f, z = d.z + d.nz * 0.012f;
+            c.identity().translate(x, y, z).rotateZ(-d.nx * 1.5708f).rotateX(d.nz * 1.5708f).scale(size, 1, size);
+            if (d.kind == Decals.HOLE) {
+                add(ALPHA, DISC, c, 0.06f, 0.05f, 0.04f, 0.42f * fade);
+                c.translate(0, 0.002f, 0).scale(0.45f, 1, 0.45f);
+                add(ALPHA, DISC, c, 0.01f, 0.01f, 0.01f, 0.9f * fade);
+            } else {
+                boolean plasma = d.kind == Decals.PLASMA;
+                add(ALPHA, DISC, c, 0.05f, plasma ? 0.09f : 0.05f, plasma ? 0.11f : 0.03f, 0.34f * fade);
+                c.translate(0, 0.002f, 0).scale(0.55f, 1, 0.55f);
+                add(ALPHA, DISC, c, 0.03f, plasma ? 0.06f : 0.03f, plasma ? 0.08f : 0.02f, 0.45f * fade);
+                float glow = plasma ? Math.max(0, 1 - (d.maxLife - d.life) / 1.6f) : 0;
+                if (glow > 0) add(GLOW, DISC, c, 0.05f * glow, 0.45f * glow, 0.55f * glow, 1);
+            }
+        }
+    }
+
+    /** El avión de apoyo cruza el mapa antes de que caigan las bombas. */
+    private void jet(Game game) {
+        float x = -75 + 150 * (1 - game.jetTime / 2.6f), y = 17f, z = game.jetZ;
+        shape(SOLID, CUBE, x, y, z, 5.2f, 0.7f, 0.8f, 0, 0, 0.42f, 0.46f, 0.52f, 0);
+        shape(SOLID, CUBE, x + 2.9f, y, z, 1.2f, 0.4f, 0.45f, 0, 0, 0.35f, 0.38f, 0.44f, 0);
+        shape(SOLID, CUBE, x - 0.4f, y - 0.1f, z, 1.6f, 0.14f, 6.4f, 0, 0, 0.36f, 0.40f, 0.46f, 0);
+        shape(SOLID, CUBE, x - 2.3f, y + 0.1f, z, 0.8f, 0.1f, 2.8f, 0, 0, 0.36f, 0.40f, 0.46f, 0);
+        shape(SOLID, CUBE, x - 2.3f, y + 0.75f, z, 0.9f, 1.3f, 0.12f, 0, 0, 0.30f, 0.34f, 0.40f, 0);
+        shape(GLOW, SPHERE, x - 2.9f, y, z, 1.3f, 0.55f, 0.55f, 0, 0, 1f, 0.55f, 0.2f, 1);
+        beam(x - 14, y, z, x - 3, y, z, 0.16f, 0.14f, 0.14f, 0.16f);
     }
 
     private void zone(Game game, Zone z) {
@@ -203,69 +300,6 @@ public final class Scene {
                     0, 0, r, g, bl, 0.35f);
         }
         shape(GLOW, CUBE, z.x, 3f, z.z + side, 0.18f, 6f, 0.18f, game.clock, 0, r * 0.22f, g * 0.22f, bl * 0.22f, 1);
-    }
-
-    private void part(int mesh, Mat4 m, float r, float g, float bl, float flash) {
-        add(SOLID, mesh, m, r, g, bl, flash);
-    }
-
-    private void soldier(Game game, Soldier s) {
-        if (!s.alive() && s.deathTime > 2.2f) return;
-        if (!frustum.sphereVisible(s.x, s.y + 1f, s.z, 2f)) return;
-        boolean ally = s.team == Soldier.ALLY;
-        float r = ally ? 0.30f : 0.92f, g = ally ? 0.55f : 0.30f, bl = ally ? 0.98f : 0.24f;
-        float flash = s.hitFlash > 0 ? 0.65f : 0f;
-        float fall = s.alive() ? 0 : Math.min(1f, s.deathTime * 2.4f);
-        float sink = s.alive() ? 0 : Math.max(0, s.deathTime - 1.4f) * 0.5f;
-        float move = s.alive() ? s.moving : 0;
-        float phase = s.walkPhase;
-        float swing = (float) Math.sin(phase) * 0.65f * move;
-        float bob = Math.abs((float) Math.cos(phase)) * 0.04f * move;
-
-        shape(ALPHA, DISC, s.x, 0.015f, s.z, 0.95f, 1, 0.95f, 0, 0, 0, 0, 0, 0.38f * (1 - fall * 0.5f));
-
-        a.identity().translate(s.x, s.y + 0.06f * fall - sink, s.z).rotateY(s.viewYaw)
-                .rotateX(fall * fall * 1.5f).scale(0.93f, 0.93f, 0.93f);
-        b.set(a).translate(0, 0.94f + bob, 0);
-        part(HIPS, b, r, g, bl, flash);
-        b.rotateX(-0.08f * move);
-        part(TORSO, b, r, g, bl, flash);
-        c.set(b).translate(0, 0.6f, 0);
-        part(HEAD, c, r, g, bl, flash);
-
-        for (int side = -1; side <= 1; side += 2) {
-            float leg = swing * side;
-            float knee = Math.max(0, (float) Math.cos(phase) * side) * 1.1f * move;
-            c.set(a).translate(side * 0.115f, 0.93f + bob, 0).rotateX(leg);
-            part(THIGH, c, r, g, bl, flash);
-            c.translate(0, -0.45f, 0).rotateX(-knee);
-            part(SHIN, c, r, g, bl, flash);
-        }
-
-        // Brazos sosteniendo el fusil
-        c.set(b).translate(0.29f, 0.51f, 0).rotateZ(-0.2f).rotateX(0.6f);
-        part(UPPER_ARM, c, r, g, bl, flash);
-        c.translate(0, -0.29f, 0).rotateX(1.2f);
-        part(FOREARM, c, r, g, bl, flash);
-        c.set(b).translate(-0.29f, 0.51f, 0).rotateZ(0.55f).rotateX(1.0f);
-        part(UPPER_ARM, c, r, g, bl, flash);
-        c.translate(0, -0.29f, 0).rotateX(0.6f);
-        part(FOREARM, c, r, g, bl, flash);
-        c.set(b).translate(0.13f, 0.36f, -0.36f).rotateX(-fall);
-        part(WEAPON + WeaponType.RIFLE.ordinal(), c, 1, 1, 1, 0);
-
-        if (!s.alive()) return;
-        if (s.reveal > 1.42f) {
-            c.set(b).translate(0.13f, 0.41f, -0.96f).scale(0.3f, 0.3f, 0.3f);
-            add(GLOW, FLASH, c, 1f, 0.75f, 0.3f, 1);
-        }
-        if (ally) {
-            shape(GLOW, CUBE, s.x, s.y + 2.12f, s.z, 0.13f, 0.13f, 0.13f, game.clock * 2, 0.78f,
-                    0.15f, 0.55f, 0.9f, 1);
-        }
-        if (s.protection > 0) {
-            shape(GLOW, SPHERE, s.x, s.y + 0.95f, s.z, 1.1f, 2.1f, 1.1f, 0, 0, r * 0.14f, g * 0.14f, bl * 0.14f, 1);
-        }
     }
 
     private void projectiles(Game game) {
@@ -344,7 +378,8 @@ public final class Scene {
     private void particles(Game game) {
         for (Particles.P p : game.particles.pool) {
             if (!p.active) continue;
-            if (p.kind != Particles.SHOT && !frustum.sphereVisible(p.x, p.y, p.z, 1.5f)) continue;
+            if (p.kind != Particles.SHOT
+                    && !frustum.sphereVisible(p.x, p.y, p.z, p.kind == Particles.RING ? p.size + 0.5f : 1.5f)) continue;
             float k = p.life / p.maxLife;
             switch (p.kind) {
                 case Particles.SHOT:
@@ -360,6 +395,24 @@ public final class Scene {
                     shape(GLOW, SPHERE, p.x, p.y, p.z, s, s, s, 0, 0, p.r * k, p.g * k * k, p.b * k * k, 1);
                     break;
                 }
+                case Particles.RING: {
+                    float radius = p.size * (1 - k * k), glow = k * k;
+                    for (int i = 0; i < 18; i++) {
+                        float angle = i * 0.349066f;
+                        shape(GLOW, CUBE, p.x + (float) Math.cos(angle) * radius, p.y,
+                                p.z + (float) Math.sin(angle) * radius, radius * 0.36f, 0.05f + 0.1f * k, 0.09f,
+                                1.5708f - angle, 0, p.r * glow, p.g * glow, p.b * glow, 1);
+                    }
+                    break;
+                }
+                case Particles.SPARK:
+                    beam(p.x, p.y, p.z, p.x - p.vx * 0.035f, p.y - p.vy * 0.035f, p.z - p.vz * 0.035f,
+                            p.size, p.r * k, p.g * k, p.b * k);
+                    break;
+                case Particles.CONFETTI:
+                    shape(SOLID, CUBE, p.x, p.y, p.z, p.size, p.size * 0.18f, p.size * 0.7f, p.life * 5,
+                            p.life * 9, p.r, p.g, p.b, 0);
+                    break;
                 default: {
                     float s = p.size * k;
                     shape(SOLID, CUBE, p.x, p.y, p.z, s, s, s, p.life * 11, p.life * 7, p.r, p.g, p.b, 0.5f);
@@ -434,6 +487,7 @@ public final class Scene {
         sprintBlend += ((running ? 1 : 0) - sprintBlend) * Math.min(1f, dt * 9);
         // Al disparar el arma apunta al frente de inmediato.
         sprintBlend = Math.min(sprintBlend, Math.max(0, 1 - game.recoil * 3));
+        slideBlend += ((p.slide > 0 ? 1 : 0) - slideBlend) * Math.min(1f, dt * 12);
         bobPhase = (bobPhase + dt * (8.5f + 5f * sprintBlend) * walkBlend) % (float) (Math.PI * 200);
 
         // Sin arma visible (caído o con mira telescópica) las balas salen bajo el centro.
@@ -448,7 +502,7 @@ public final class Scene {
         float scale = type == WeaponType.WINGS ? 1.75f : type == WeaponType.PISTOL ? 1.15f : 1f;
         float sightY = type == WeaponType.WINGS ? 0.08f : type == WeaponType.PISTOL ? 0.088f
                 : type == WeaponType.SHOTGUN ? 0.094f : type == WeaponType.SMG ? 0.132f : 0.13f;
-        float x = 0.17f * hip;
+        float x = 0.15f * hip;
         float y = -0.19f * hip + (-sightY * scale - 0.006f) * ads;
         float z = (small ? -0.46f : -0.40f) * hip + (small ? -0.40f : -0.30f) * ads;
 
@@ -495,6 +549,20 @@ public final class Scene {
         float swap = game.swapTime / 0.35f;
         y -= 0.3f * swap;
         rx -= 0.8f * swap;
+
+        // Cada disparo se desvía un poco distinto; al aterrizar el arma acusa el golpe.
+        float twist = game.recoil * game.kickSide * (1 - ads * 0.75f);
+        ry += 0.028f * twist;
+        rz += 0.055f * twist;
+        y -= 0.045f * game.landKick * (1 - ads * 0.6f);
+        rx -= 0.09f * game.landKick * (1 - ads);
+        // Al deslizarse el arma se tumba.
+        rz += 0.38f * slideBlend * hip;
+        x -= 0.02f * slideBlend * hip;
+        // Recién aparecido, saca el arma.
+        float draw = 1 - smooth(p.age, 0, 0.42f);
+        y -= 0.24f * draw;
+        rx -= 0.6f * draw;
 
         a.identity().translate(x, y, z).rotateY(ry).rotateX(rx).rotateZ(rz).scale(scale, scale, scale);
         add(VIEW, WEAPON + type.ordinal(), a, 1, 1, 1, 0);

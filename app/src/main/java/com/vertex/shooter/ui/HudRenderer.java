@@ -23,6 +23,10 @@ public final class HudRenderer {
     private final float[] rect = new float[4];
     private Painter p;
     private float u;
+    /** Botón de menú que se está tocando, o -1. */
+    public int pressed = -1;
+    private int screen = -1;
+    private float since;
 
     public HudRenderer(HudLayout layout, TouchController touch, Arena arena) {
         this.layout = layout;
@@ -35,6 +39,22 @@ public final class HudRenderer {
         u = layout.unit;
         if (s.state == GameState.PLAYING) hud(s);
         else menu(s);
+    }
+
+    /** Cuánto bajan los botones en cada pantalla, en unidades. */
+    public static float buttonDrop(Menu.Page page, boolean board) {
+        return page == Menu.Page.LOADOUT ? 35 : board ? 46 : 0;
+    }
+
+    /** El mismo color con menos opacidad. */
+    private static int fade(int color, float k) {
+        int a = (int) ((color >>> 24) * Math.max(0, Math.min(1, k)));
+        return a << 24 | (color & 0xFFFFFF);
+    }
+
+    private static float ease(float t) {
+        float k = 1 - Math.max(0, Math.min(1, t));
+        return 1 - k * k * k;
     }
 
     /** Panel con las esquinas recortadas. */
@@ -51,7 +71,11 @@ public final class HudRenderer {
             int a = (int) (Math.max(s.hurt * 2.2f, s.health < 35 ? 0.45f : 0) * 255);
             vignette(Math.min(200, a) << 24 | 0xC0120C);
         }
-        if (!s.dead) crosshair(s, cx, cy);
+        if (!s.dead) {
+            damageArcs(s, cx, cy);
+            crosshair(s, cx, cy);
+            prompts(s, cx, cy);
+        }
         minimap(s);
         score(s, cx);
         status(s, cx);
@@ -64,17 +88,56 @@ public final class HudRenderer {
             p.text(s.feed[i], right - u * 0.5f, y, u * 3f, RIGHT, s.feedTeam[i] == 0 ? ALLY : ENEMY);
         }
         if (!s.banner.isEmpty()) {
-            float y = cy - u * 21;
-            panel(cx - u * 34, y - u * 5, cx + u * 34, y + u * 2.4f, u * 2, PANEL);
-            p.rect(cx - u * 34, y + u * 1.6f, cx + u * 34, y + u * 2.4f, AMBER);
-            p.text(s.banner, cx, y, u * 4f, CENTER, AMBER);
+            // Entra deslizándose y se desvanece al final.
+            float in = ease((2.2f - s.bannerTime) / 0.22f), alpha = Math.min(in, s.bannerTime / 0.3f);
+            float y = cy - u * 21 - (1 - in) * u * 6, half = u * 34 * (0.6f + 0.4f * in);
+            panel(cx - half, y - u * 5, cx + half, y + u * 2.4f, u * 2, fade(PANEL, alpha));
+            p.rect(cx - half, y + u * 1.6f, cx + half, y + u * 2.4f, fade(AMBER, alpha));
+            p.text(s.banner, cx, y, u * 4f, CENTER, fade(AMBER, alpha));
         }
+        if (s.killTime > 0 && !s.dead) killPopup(s, cx, cy);
         if (s.dead) {
             p.rect(0, cy - u * 14, layout.width, cy + u * 8, 0xA0200808);
             p.text("HAS CAÍDO", cx, cy - u * 3, u * 9, CENTER, ENEMY);
             p.text("Reapareces en " + s.respawn, cx, cy + u * 4.5f, u * 4, CENTER, WHITE);
         }
         controls(s);
+    }
+
+    /** Cuñas rojas que señalan desde dónde disparan. */
+    private void damageArcs(HudState s, float cx, float cy) {
+        for (int i = 0; i < s.hurtAlpha.length; i++) {
+            if (s.hurtAlpha[i] <= 0) continue;
+            float[] xy = new float[14];
+            for (int k = 0; k < 7; k++) {
+                // Arco exterior de cinco puntos y dos puntos interiores que lo cierran.
+                float at = k < 5 ? s.hurtAngle[i] + (k - 2) * 0.17f : s.hurtAngle[i] + (k == 5 ? 0.2f : -0.2f);
+                float r = u * (k < 5 ? (k == 2 ? 23f : 21f) : 18f);
+                xy[k * 2] = cx + (float) Math.sin(at) * r;
+                xy[k * 2 + 1] = cy - (float) Math.cos(at) * r;
+            }
+            p.polygon(fade(0xD0FF3B2F, s.hurtAlpha[i]), xy);
+        }
+    }
+
+    private void prompts(HudState s, float cx, float cy) {
+        if (s.reloading || s.scoped) return;
+        boolean dry = s.ammo == 0 && s.reserve == 0;
+        if (!dry && !(s.ammo * 4 <= s.magSize && s.reserve > 0)) return;
+        float blink = 0.65f + 0.35f * (float) Math.sin(s.clock * 9);
+        p.text(dry ? "SIN MUNICIÓN" : "RECARGA", cx, cy + u * 10, u * 3.4f, CENTER,
+                fade(dry || s.ammo == 0 ? ENEMY : AMBER, blink));
+    }
+
+    private void killPopup(HudState s, float cx, float cy) {
+        float age = 1.8f - s.killTime, pop = 1 + 0.5f * (1 - ease(age / 0.18f));
+        float alpha = Math.min(1f, s.killTime / 0.35f), y = cy + u * 17;
+        int color = s.killHead ? AMBER : WHITE;
+        float k = u * 2.2f * pop, x = cx, iy = y - u * 6.6f;
+        p.polygon(fade(ENEMY, alpha), x, iy - k, x + k, iy, x, iy + k, x - k, iy);
+        p.polygon(fade(WHITE, alpha), x, iy - k * 0.45f, x + k * 0.45f, iy, x, iy + k * 0.45f, x - k * 0.45f, iy);
+        p.text("ELIMINASTE A " + s.killName.toUpperCase(Locale.ROOT), cx, y, u * 3.6f * pop, CENTER, fade(color, alpha));
+        p.text(s.killHead ? "+150  TIRO A LA CABEZA" : "+100", cx, y + u * 4.6f, u * 3f, CENTER, fade(AMBER, alpha));
     }
 
     private void vignette(int color) {
@@ -108,10 +171,15 @@ public final class HudRenderer {
             }
             p.circle(cx, cy, u * 0.3f, WHITE);
         }
-        if (s.hitMarker > 0) {
+        boolean kill = s.killTime > 1.45f;
+        if (s.hitMarker > 0 || kill) {
+            // La marca se abre con el golpe; más grande y ámbar si fue una baja.
+            float open = kill ? 1.9f + (1.8f - s.killTime) * 2f : 1.6f + (0.15f - s.hitMarker) * 4f;
+            float len = kill ? 2.8f : 2f;
             for (int i = -1; i <= 1; i += 2) {
                 for (int j = -1; j <= 1; j += 2) {
-                    p.line(cx + i * u * 1.6f, cy + j * u * 1.6f, cx + i * u * 3.6f, cy + j * u * 3.6f, u * 0.7f, ENEMY);
+                    p.line(cx + i * u * open, cy + j * u * open, cx + i * u * (open + len), cy + j * u * (open + len),
+                            u * (kill ? 1f : 0.7f), kill ? AMBER : ENEMY);
                 }
             }
         }
@@ -161,9 +229,11 @@ public final class HudRenderer {
         float ratio = s.health / (float) s.maxHealth;
         int color = ratio > 0.55f ? 0xFF4FE08A : ratio > 0.3f ? AMBER : ENEMY;
         float x = cx - u * 18, y = low - u * 23;
+        float ghost = s.ghost / s.maxHealth;
         for (int i = 0; i < 10; i++) {
             float l = x + i * u * 3.9f;
-            p.polygon(i < Math.ceil(ratio * 10) ? color : 0x66000000, l + u, y, l + u * 4.3f, y, l + u * 3.3f, y + u * 2.6f, l, y + u * 2.6f);
+            // En blanco, lo que se acaba de perder.
+            p.polygon(i < Math.ceil(ratio * 10) ? color : i < Math.ceil(ghost * 10) ? 0xD0FFFFFF : 0x66000000, l + u, y, l + u * 4.3f, y, l + u * 3.3f, y + u * 2.6f, l, y + u * 2.6f);
         }
         p.rect(cx - u * 23.5f, y + u * 0.85f, cx - u * 19.5f, y + u * 1.75f, color);
         p.rect(cx - u * 21.95f, y - u * 0.7f, cx - u * 21.05f, y + u * 3.3f, color);
@@ -207,17 +277,18 @@ public final class HudRenderer {
     // ---------------------------------------------------------------- Controles
 
     private void controls(HudState s) {
-        HudLayout.Circle stick = layout.stick;
-        p.circle(stick.x, stick.y, stick.r, 0x55101724);
-        p.ring(stick.x, stick.y, stick.r, u * 0.6f, 0xB0FFFFFF);
+        HudLayout.Circle base = layout.stick;
+        float sx = touch.stickHeld ? touch.stickX : base.x, sy = touch.stickHeld ? touch.stickY : base.y;
+        p.circle(sx, sy, base.r, 0x44101724);
+        p.ring(sx, sy, base.r, u * 0.6f, touch.stickHeld ? 0xE0FFFFFF : 0x90FFFFFF);
         for (int i = 0; i < 4; i++) {
             float dx = i == 0 ? -1 : i == 1 ? 1 : 0, dy = i == 2 ? -1 : i == 3 ? 1 : 0;
-            float tx = stick.x + dx * stick.r * 0.8f, ty = stick.y + dy * stick.r * 0.8f, k = u * 1.6f;
+            float tx = sx + dx * base.r * 0.8f, ty = sy + dy * base.r * 0.8f, k = u * 1.6f;
             p.polygon(0x90FFFFFF, tx + dx * k, ty + dy * k, tx + dy * k, ty + dx * k, tx - dy * k, ty - dx * k);
         }
-        float kx = stick.x + touch.knobX * stick.r, ky = stick.y + touch.knobY * stick.r;
-        p.circle(kx, ky, stick.r * 0.42f, 0xD0E8EDF5);
-        p.circle(kx, ky, stick.r * 0.24f, 0xFFAAB4C4);
+        float kx = sx + touch.knobX * base.r, ky = sy + touch.knobY * base.r;
+        p.circle(kx, ky, base.r * 0.42f, 0xC0E8EDF5);
+        p.circle(kx, ky, base.r * 0.24f, 0xF0AAB4C4);
 
         fireIcon(button(layout.fire, false, AMBER));
         fireIcon(button(layout.fireLeft, false, AMBER));
@@ -239,7 +310,7 @@ public final class HudRenderer {
 
     private HudLayout.Circle button(HudLayout.Circle b, boolean active, int accent) {
         boolean held = touch.isHeld(b);
-        p.circle(b.x, b.y, b.r, held ? 0xE6FFB83D : active ? 0xC0906018 : 0x80101724);
+        p.circle(b.x, b.y, held ? b.r * 1.07f : b.r, held ? 0xE6FFB83D : active ? 0xC0906018 : 0x58101724);
         p.ring(b.x, b.y, b.r - u * 0.4f, u * 0.7f, (accent & 0xFFFFFF) | 0xF0000000);
         p.ring(b.x, b.y, b.r + u * 0.3f, u * 0.4f, 0x80000000);
         return b;
@@ -324,33 +395,76 @@ public final class HudRenderer {
     private void menu(HudState s) {
         float w = layout.width, h = layout.height, cx = w / 2;
         boolean loadout = s.page == Menu.Page.LOADOUT;
-        if (s.state == GameState.MENU && s.page == Menu.Page.MAIN) {
+        int now = s.state.ordinal() * 8 + s.page.ordinal();
+        if (now != screen) {
+            // La primera pantalla aparece sin animación; al cambiar, los elementos entran.
+            since = screen < 0 ? s.clock - 1 : s.clock;
+            screen = now;
+            pressed = -1;
+        }
+        float age = s.clock - since;
+        if (s.board) {
+            p.gradient(0, 0, w, h * 0.45f, 0xE0070B14, 0x40070B14);
+            p.gradient(0, h * 0.45f, w, h, 0x40070B14, 0xD8070B14);
+        } else if (s.state == GameState.MENU && s.page == Menu.Page.MAIN) {
             p.gradient(0, 0, w, h * 0.42f, 0xD8070B14, 0x10070B14);
             p.gradient(0, h * 0.42f, w, h, 0x10070B14, 0xE6070B14);
-        } else p.rect(0, 0, w, h, loadout ? 0x70070B14 : 0xC8070B14);
+        } else p.rect(0, 0, w, h, fade(loadout ? 0x70070B14 : 0xC8070B14, 0.4f + age * 3));
 
         int titleColor = s.state == GameState.ENDED && s.page == Menu.Page.MAIN
                 ? (s.winner == 0 ? AMBER : s.winner == 1 ? ENEMY : WHITE) : WHITE;
         float titleSize = s.title.length() > 10 ? u * 9 : u * 13;
-        p.text(s.title, cx, h * 0.18f, titleSize, CENTER, titleColor);
-        p.polygon(AMBER, cx - u * 22, h * 0.205f, cx + u * 24, h * 0.205f, cx + u * 22, h * 0.215f, cx - u * 24, h * 0.215f);
-        p.text(s.subtitle, cx, h * 0.275f, u * 3.8f, CENTER, MUTED);
+        float in = ease(age / 0.3f);
+        // El título del final cae desde grande hasta su tamaño.
+        if (s.board) titleSize *= 1 + 0.9f * (1 - in);
+        p.text(s.title, cx, h * 0.18f - (1 - in) * u * 5, titleSize, CENTER, fade(titleColor, age * 6));
+        float half = u * 23 * in;
+        p.polygon(AMBER, cx - half + u, h * 0.205f, cx + half + u, h * 0.205f, cx + half - u, h * 0.215f,
+                cx - half - u, h * 0.215f);
+        p.text(s.subtitle, cx, h * 0.275f, u * 3.8f, CENTER, fade(MUTED, age * 4));
 
         if (loadout) statBars(s);
+        if (s.board) scoreboard(s, age);
+        float drop = buttonDrop(s.page, s.board);
         for (int i = 0; i < s.buttons; i++) {
-            layout.menuButton(i, loadout, rect);
-            float l = rect[0], t = rect[1], r = rect[2], b = rect[3];
-            boolean main = i == 0;
-            panel(l, t, r, b, u * 3.5f, main ? 0xF2FFB83D : 0xE0141C2C);
-            p.rect(l, t + u * 3.5f, l + u * 1.4f, b, main ? WHITE : AMBER);
-            p.text(s.labels[i], (l + r) / 2, t + u * 7.9f, u * (main ? 5f : 4.2f), CENTER, main ? INK : WHITE);
+            layout.menuButton(i, drop, rect);
+            float show = ease((age - i * 0.035f) / 0.25f), slide = (1 - show) * u * 9;
+            float l = rect[0], t = rect[1] + slide, r = rect[2], b = rect[3] + slide;
+            boolean main = i == 0, down = i == pressed;
+            if (down) { l += u * 0.7f; r -= u * 0.7f; t += u * 0.5f; b -= u * 0.5f; }
+            int back = down ? 0xF2FFD27A : main ? 0xF2FFB83D : 0xE0141C2C;
+            panel(l, t, r, b, u * 3.5f, fade(back, show));
+            p.rect(l, t + u * 3.5f, l + u * 1.4f, b, fade(main ? WHITE : AMBER, show));
+            p.text(s.labels[i], (l + r) / 2, (t + b) / 2 + u * 1.65f, u * (main ? 5f : 4.2f), CENTER,
+                    fade(main || down ? INK : WHITE, show));
         }
-        if (s.state != GameState.PAUSED && !loadout && s.page == Menu.Page.MAIN) {
+        if (s.state != GameState.PAUSED && !loadout && !s.board && s.page == Menu.Page.MAIN) {
             float y = layout.bottom - u * 6;
             panel(cx - u * 50, y - u * 2.5f, cx + u * 50, y + u * 4, u * 2, PANEL);
             p.text("NV " + s.level, cx - u * 47, y + u * 2, u * 3.4f, LEFT, AMBER);
             p.rect(cx - u * 36, y, cx + u * 46, y + u * 1.6f, 0x50FFFFFF);
-            p.rect(cx - u * 36, y, cx - u * 36 + u * 82 * s.xpProgress, y + u * 1.6f, AMBER);
+            p.rect(cx - u * 36, y, cx - u * 36 + u * 82 * s.xpProgress * ease(age / 0.8f), y + u * 1.6f, AMBER);
+        }
+    }
+
+    /** Tabla final a la izquierda; a la derecha queda la celebración. */
+    private void scoreboard(HudState s, float age) {
+        float left = Math.max(layout.left + u * 4, layout.width / 2 - u * 78), right = left + u * 70;
+        float top = layout.height * 0.305f, row = u * 4.7f;
+        panel(left, top, right, top + row * 9 + u, u * 3, PANEL);
+        p.text("COMBATIENTE", left + u * 4, top + u * 3.4f, u * 2.6f, LEFT, MUTED);
+        p.text("BAJAS", right - u * 20, top + u * 3.4f, u * 2.6f, CENTER, MUTED);
+        p.text("MUERTES", right - u * 7, top + u * 3.4f, u * 2.6f, CENTER, MUTED);
+        for (int i = 0; i < s.boardName.length; i++) {
+            float show = ease((age - 0.15f - i * 0.05f) / 0.25f);
+            if (show <= 0 || s.boardName[i] == null) continue;
+            float y = top + row * (i + 1), x = left - (1 - show) * u * 6;
+            if (i == s.boardSelf) p.rect(left + u, y + u * 0.3f, right - u, y + row, fade(0x70FFB83D, show));
+            int color = s.boardTeam[i] == 0 ? ALLY : ENEMY;
+            p.rect(x + u * 1.6f, y + u * 1.1f, x + u * 2.6f, y + u * 3.9f, fade(color, show));
+            p.text(s.boardName[i], x + u * 4, y + u * 3.8f, u * 3.3f, LEFT, fade(WHITE, show));
+            p.text(String.valueOf(s.boardKills[i]), right - u * 20, y + u * 3.8f, u * 3.3f, CENTER, fade(WHITE, show));
+            p.text(String.valueOf(s.boardDeaths[i]), right - u * 7, y + u * 3.8f, u * 3.3f, CENTER, fade(MUTED, show));
         }
     }
 
