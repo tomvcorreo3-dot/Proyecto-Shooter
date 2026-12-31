@@ -10,11 +10,13 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /** Convierte los sonidos sintetizados en WAV temporales y los reproduce con SoundPool. */
 public final class SoundEngine {
     private final SoundPool pool;
-    private final int[] ids = new int[SoundQueue.COUNT];
+    private final AtomicIntegerArray ids = new AtomicIntegerArray(SoundQueue.COUNT);
+    private boolean released;
 
     public SoundEngine(Context context) {
         pool = new SoundPool.Builder()
@@ -24,26 +26,39 @@ public final class SoundEngine {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .build();
-        for (int i = 0; i < ids.length; i++) {
-            File file = new File(context.getCacheDir(), "snd" + i + ".wav");
+        // Sintetizar tarda un momento: se hace en segundo plano para no retrasar el arranque.
+        File dir = context.getCacheDir();
+        new Thread(() -> load(dir), "sonidos").start();
+    }
+
+    private void load(File dir) {
+        for (int i = 0; i < ids.length(); i++) {
+            File file = new File(dir, "snd" + i + ".wav");
             try (OutputStream out = new FileOutputStream(file)) {
                 out.write(wav(Synth.make(i)));
             } catch (IOException e) {
                 continue; // sin ese sonido, el juego sigue
             }
-            ids[i] = pool.load(file.getPath(), 1);
+            synchronized (this) {
+                if (released) return;
+                ids.set(i, pool.load(file.getPath(), 1));
+            }
         }
     }
 
     public void play(int id, float volume) {
-        if (ids[id] != 0) pool.play(ids[id], volume, volume, 1, 0, 1f);
+        int sound = ids.get(id);
+        if (sound != 0) pool.play(sound, volume, volume, 1, 0, 1f);
     }
 
     public void pause() { pool.autoPause(); }
 
     public void resume() { pool.autoResume(); }
 
-    public void release() { pool.release(); }
+    public synchronized void release() {
+        released = true;
+        pool.release();
+    }
 
     private static byte[] wav(short[] pcm) {
         ByteBuffer b = ByteBuffer.allocate(44 + pcm.length * 2).order(ByteOrder.LITTLE_ENDIAN);

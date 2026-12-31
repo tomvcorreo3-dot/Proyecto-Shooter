@@ -132,6 +132,12 @@ public final class HudRenderer {
         p.rect(cx - u * 8 - u * 13 * a, y + u * 3, cx - u * 8, y + u * 4.6f, ALLY);
         p.rect(cx + u * 8, y + u * 3, cx + u * 21, y + u * 4.6f, 0x60FFFFFF);
         p.rect(cx + u * 8, y + u * 3, cx + u * 8 + u * 13 * e, y + u * 4.6f, ENEMY);
+        if (s.soloMode) {
+            p.text("TÚ", cx - u * 28.5f, y + u * 12.5f, u * 2.8f, CENTER, ALLY);
+            p.text(s.leader.toUpperCase(Locale.ROOT), cx + u * 28.5f, y + u * 12.5f, u * 2.8f, CENTER, ENEMY);
+            p.text("PUESTO " + s.rank + " DE " + s.fighters, cx, y + u * 12.8f, u * 3.2f, CENTER,
+                    s.rank == 1 ? AMBER : WHITE);
+        }
         if (!s.zonesMode) return;
         for (int i = 0; i < 3; i++) {
             float x = cx + (i - 1) * u * 11, zy = y + u * 14.5f;

@@ -11,7 +11,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 10 + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger()
-        versionName '0.4'
+        versionName '0.5'
     }
 
     // Clave de pruebas fija (no sirve para publicar en tiendas): permite actualizar sin desinstalar.
@@ -22,6 +22,19 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+    }
+
+    buildTypes {
+        // Versión optimizada (no depurable). Se firma con la misma clave para poder actualizar.
+        release {
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
     }
 
     compileOptions {

@@ -6,4 +6,7 @@ public final class Bolt {
 
     public boolean active;
     public float x, y, z, vx, vy, vz, life;
+    /** Para la vista: punto de salida, distancia recorrida, distancia al blanco y número de disparo. */
+    public float sx, sy, sz, travelled, range;
+    public int serial;
 }

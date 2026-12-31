@@ -28,9 +28,11 @@ public final class BotBrain {
     private Soldier target;
     private float seenTime, memory, lastX, lastZ, repath, shotTimer, strafe, coverTimer,
             coverCooldown, grenadeCooldown;
-    private float strafeDir = 1, goalX, goalZ;
+    private float strafeDir = 1, goalX, goalZ, flipCooldown;
     private boolean hasGoal;
     private int lastHealth;
+    /** Para detectar que se ha quedado atascado siguiendo una ruta. */
+    private float stuckTime, stuckX, stuckZ;
 
     public BotBrain(Soldier self, Arena arena, NavGrid grid, Random random) {
         this.self = self;
@@ -48,6 +50,9 @@ public final class BotBrain {
         grenadeCooldown = 8 + random.nextFloat() * 10;
         hasGoal = false;
         lastHealth = self.health;
+        stuckTime = 0;
+        stuckX = self.x;
+        stuckZ = self.z;
     }
 
     /** Le dicen dónde está quien le ha disparado. */
@@ -75,6 +80,11 @@ public final class BotBrain {
         out.target = null;
         if (!self.alive()) return;
 
+        // Un objetivo abatido deja de interesar: al reaparecer no se le "ve" por la espalda.
+        if (target != null && (!target.alive() || target.side == self.side)) {
+            target = null;
+            memory = 0;
+        }
         Soldier seen = look(all);
         boolean hurt = self.health < lastHealth;
         lastHealth = self.health;
@@ -98,9 +108,13 @@ public final class BotBrain {
             coverCooldown = 6f;
         }
 
+        // A cubierto, pero con un rival encima: deja de esconderse y pelea.
+        if (state == State.COVER && seen != null && distance2(seen.x, seen.z) < 36f) state = State.ATTACK;
+
         if (state == State.COVER) {
             if (!follow(d.speed * 1.15f, dt)) {
                 coverTimer -= dt;
+                if (memory > 0) face(lastX, lastZ); // espera mirando hacia la amenaza
                 if (coverTimer <= 0) { state = State.ADVANCE; repath = 0; }
             }
             return;
@@ -120,9 +134,12 @@ public final class BotBrain {
         // Perdió de vista a su objetivo cercano: a veces lanza una granada.
         if (memory > 0 && memory < 3f && grenadeCooldown <= 0 && target != null && target.alive()) {
             float dx = lastX - self.x, dz = lastZ - self.z, d2 = dx * dx + dz * dz;
-            if (d2 > 49 && d2 < 196) {
+            float len = (float) Math.sqrt(d2);
+            // No la lanza si tiene una pared delante: rebotaría contra él mismo.
+            if (d2 > 49 && d2 < 196 && arena.lineOfSight(self.x, self.eyeY(), self.z,
+                    self.x + dx / len * 3f, self.eyeY() + 1.1f, self.z + dz / len * 3f)) {
                 out.grenade = true;
-                self.yaw = (float) Math.atan2(-dx, -dz);
+                face(lastX, lastZ);
                 grenadeCooldown = 18 + random.nextFloat() * 10;
             }
         }
@@ -138,7 +155,7 @@ public final class BotBrain {
         Soldier best = null;
         float bestScore = VIEW * VIEW;
         for (Soldier s : all) {
-            if (s.team == self.team || !s.alive() || s.protection > 0) continue;
+            if (s.side == self.side || !s.alive() || s.protection > 0) continue;
             float dx = s.x - self.x, dz = s.z - self.z, d2 = dx * dx + dz * dz;
             float score = s == target ? d2 * 0.6f : d2; // no cambia de objetivo por poco
             if (score >= bestScore) continue;
@@ -155,7 +172,7 @@ public final class BotBrain {
     }
 
     private void attack(Soldier t, Difficulty d, float dist, float dx, float dz, float dt, Action out) {
-        self.yaw = (float) Math.atan2(-dx, -dz);
+        face(t.x, t.z);
         strafe -= dt;
         if (strafe <= 0) {
             strafeDir = random.nextBoolean() ? 1 : -1;
@@ -165,7 +182,15 @@ public final class BotBrain {
         float approach = dist > 12f ? 0.6f : dist < 5f ? -0.7f : 0f;
         float mx = (-nz * strafeDir + nx * approach) * d.speed * 0.55f * dt;
         float mz = (nx * strafeDir + nz * approach) * d.speed * 0.55f * dt;
+        float ox = self.x, oz = self.z;
         self.move(mx, mz, dt, arena.boxes);
+        // Contra una pared, cambia de lado en lugar de empujarla.
+        flipCooldown -= dt;
+        if (flipCooldown <= 0 && distance2(ox, oz) < (mx * mx + mz * mz) * 0.1f) {
+            flipCooldown = 0.4f;
+            strafeDir = -strafeDir;
+            strafe = 0.6f + random.nextFloat();
+        }
         self.walkPhase += d.speed * dt * 2.2f;
 
         shotTimer -= dt;
@@ -178,6 +203,15 @@ public final class BotBrain {
             out.hit = random.nextFloat() < chance;
             shotTimer = 0.3f + random.nextFloat() * 0.4f;
         }
+    }
+
+    private float distance2(float x, float z) {
+        float dx = x - self.x, dz = z - self.z;
+        return dx * dx + dz * dz;
+    }
+
+    private void face(float x, float z) {
+        self.yaw = (float) Math.atan2(self.x - x, self.z - z);
     }
 
     /** Busca la celda libre más cercana que quede oculta para la amenaza. */
@@ -217,6 +251,17 @@ public final class BotBrain {
         self.yaw = (float) Math.atan2(-dx, -dz);
         self.move(dx / len * step, dz / len * step, dt, arena.boxes);
         self.walkPhase += speed * dt * 2.5f;
+        stuckTime += dt;
+        if (stuckTime >= 0.8f) {
+            boolean stuck = distance2(stuckX, stuckZ) < 0.09f;
+            stuckTime = 0;
+            stuckX = self.x;
+            stuckZ = self.z;
+            if (stuck) { // abandona esta ruta y busca otro destino
+                pathLen = pathPos = 0;
+                return false;
+            }
+        }
         return true;
     }
 }

@@ -106,7 +106,7 @@ public final class Shaders {
             "void main() {\n" +
             "  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;\n" +
             "  vRay = uForward + uRight * p.x + uUp * p.y;\n" +
-            "  gl_Position = vec4(p, 0.0, 1.0);\n" +
+            "  gl_Position = vec4(p, 1.0, 1.0);\n" +
             "}\n";
 
     public static final String SKY_FRAGMENT =

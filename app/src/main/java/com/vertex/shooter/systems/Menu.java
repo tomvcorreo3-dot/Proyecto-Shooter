@@ -40,6 +40,12 @@ public final class Menu {
             return "Nivel " + level + " · todo desbloqueado";
         }
         if (page == Page.SETTINGS) return "";
+        if (g.state == GameState.ENDED && g.mode == GameMode.SOLO) {
+            String head = g.winner == 0 ? "¡Primero!" : "Puesto " + g.rank() + " de " + g.soldiers.length
+                    + " · " + g.leader().name + " hizo " + g.leader().kills;
+            return String.format(Locale.ROOT, "%s · Bajas %d / Muertes %d · +%d XP",
+                    head, g.player.kills, g.player.deaths, g.matchXp);
+        }
         if (g.state == GameState.ENDED) {
             return String.format(Locale.ROOT, "%d - %d · Bajas %d / Muertes %d · +%d XP · Nivel %d",
                     (int) g.teamScore[0], (int) g.teamScore[1], g.player.kills, g.player.deaths,

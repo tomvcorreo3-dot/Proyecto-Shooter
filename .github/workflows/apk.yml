@@ -17,15 +17,15 @@ jobs:
       - name: Pruebas de logica
         run: sh tests/run.sh
       - name: Compilar APK
-        run: gradle :app:assembleDebug
+        run: gradle :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: vertice-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
       - name: Publicar APK en Releases
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk vertice.apk
-          gh release create "v0.4-build${{ github.run_number }}" vertice.apk --latest --target "$GITHUB_SHA" --title "Vertice 0.4 (compilacion ${{ github.run_number }})" --notes "APK de prueba (debug)."
+          cp app/build/outputs/apk/release/app-release.apk vertice.apk
+          gh release create "v0.5-build${{ github.run_number }}" vertice.apk --latest --target "$GITHUB_SHA" --title "Vertice 0.5 (compilacion ${{ github.run_number }})" --notes "APK de prueba."

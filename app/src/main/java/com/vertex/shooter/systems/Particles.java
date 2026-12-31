@@ -4,12 +4,15 @@ import java.util.Random;
 
 /** Pool fijo de efectos: no asigna memoria durante la partida. */
 public final class Particles {
-    public static final int DEBRIS = 0, TRACER = 1, SMOKE = 2, FIRE = 3;
+    public static final int DEBRIS = 0, SHOT = 1, SMOKE = 2, FIRE = 3;
+    /** Velocidad y largo visibles de una bala (el daño es instantáneo). */
+    public static final float BULLET_SPEED = 100f, BULLET_TRAIL = 4f;
 
     public static final class P {
         public boolean active;
         public int kind;
-        public float x, y, z, vx, vy, vz, life, maxLife, size, length, yaw, pitch, r, g, b;
+        public float x, y, z, vx, vy, vz, life, maxLife, size, length, r, g, b;
+        public boolean fromGun;
     }
 
     public final P[] pool = new P[600];
@@ -69,18 +72,21 @@ public final class Particles {
         }
     }
 
-    public void tracer(float x0, float y0, float z0, float x1, float y1, float z1,
-                       float r, float g, float b) {
+    /**
+     * Bala en vuelo (solo visual) de (x0,y0,z0) a (x1,y1,z1). En x,y,z queda el destino y en
+     * vx,vy,vz el origen. Con {@code fromGun} la vista la hace nacer en el cañón del jugador.
+     */
+    public void shot(float x0, float y0, float z0, float x1, float y1, float z1,
+                     float r, float g, float b, boolean fromGun) {
         float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
         float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 0.1f) return;
-        P p = obtain(TRACER, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, r, g, b);
-        p.vx = p.vy = p.vz = 0;
-        p.yaw = (float) Math.atan2(-dx, -dz);
-        p.pitch = (float) Math.asin(dy / len);
+        P p = obtain(SHOT, x1, y1, z1, r, g, b);
+        p.vx = x0; p.vy = y0; p.vz = z0;
+        p.fromGun = fromGun;
         p.length = len;
         p.size = 0.02f;
-        p.life = p.maxLife = 0.06f;
+        p.life = p.maxLife = (len + BULLET_TRAIL) / BULLET_SPEED;
     }
 
     public void update(float dt) {
@@ -88,7 +94,7 @@ public final class Particles {
             if (!p.active) continue;
             p.life -= dt;
             if (p.life <= 0) { p.active = false; continue; }
-            if (p.kind == TRACER) continue;
+            if (p.kind == SHOT) continue;
             if (p.kind == DEBRIS) p.vy -= 9f * dt;
             else { float drag = 1f - Math.min(1f, dt * 2f); p.vx *= drag; p.vz *= drag; }
             p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;

@@ -8,8 +8,15 @@ public class Soldier extends Body {
     public static final float STAND = 1.75f, CROUCH = 1.15f;
     public static final int ALLY = 0, ENEMY = 1;
 
-    public final int team;
+    /** Color y bando para la vista y el HUD: aliado o enemigo del jugador. */
+    public int team;
+    /** Quién puede herir a quién: solo se atacan los que tienen {@code side} distinto. */
+    public int side;
+    /** Equipo en los modos por equipos. */
+    public final int homeTeam;
     public final String name;
+    /** Orientación suavizada con la que se dibuja. */
+    public float viewYaw;
     public float yaw, walkPhase, hitFlash, deathTime, respawnTimer, protection, sinceHurt, reveal, regen;
     public int health = 100, maxHealth = 100, kills, deaths;
     /** Para animar: posición anterior y cuánto se está moviendo (0 a 1). */
@@ -17,7 +24,7 @@ public class Soldier extends Body {
 
     public Soldier(int team, String name) {
         super(0.35f, STAND);
-        this.team = team;
+        this.team = this.side = this.homeTeam = team;
         this.name = name;
     }
 
@@ -25,7 +32,7 @@ public class Soldier extends Body {
         x = px; y = 0; z = pz; vy = 0;
         lastX = px; lastZ = pz; moving = 0;
         height = STAND;
-        yaw = facing;
+        yaw = viewYaw = facing;
         walkPhase = hitFlash = deathTime = respawnTimer = reveal = regen = 0;
         sinceHurt = 10;
         protection = 1.5f;

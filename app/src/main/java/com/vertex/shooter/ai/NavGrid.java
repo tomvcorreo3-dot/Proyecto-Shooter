@@ -41,14 +41,29 @@ public final class NavGrid {
 
     public boolean isFree(float x, float z) { return !isBlocked(cellOf(x), cellOf(z)); }
 
+    /** La celda pedida o, si está pegada a una pared, la libre más cercana (o -1). */
+    private int nearestFree(int cx, int cz) {
+        if (!blocked[cz * N + cx]) return cz * N + cx;
+        int best = -1, bestD = Integer.MAX_VALUE;
+        for (int dz = -2; dz <= 2; dz++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                int x = cx + dx, z = cz + dz, d = dx * dx + dz * dz;
+                if (x < 0 || z < 0 || x >= N || z >= N || blocked[z * N + x] || d >= bestD) continue;
+                best = z * N + x;
+                bestD = d;
+            }
+        }
+        return best;
+    }
+
     /**
      * Calcula la ruta y escribe las celdas en {@code out} (de origen a destino, sin el origen).
      * @return número de celdas, o 0 si no hay ruta.
      */
     public int findPath(float fx, float fz, float tx, float tz, int[] out) {
         int start = cellOf(fz) * N + cellOf(fx);
-        int goal = cellOf(tz) * N + cellOf(tx);
-        if (blocked[goal] || start == goal) return 0;
+        int goal = nearestFree(cellOf(tx), cellOf(tz));
+        if (goal < 0 || start == goal) return 0;
 
         Arrays.fill(closed, false);
         Arrays.fill(cost, Float.MAX_VALUE);

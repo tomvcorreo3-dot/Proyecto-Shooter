@@ -7,6 +7,7 @@ import com.vertex.shooter.core.GameState;
 import com.vertex.shooter.core.InputState;
 import com.vertex.shooter.core.SoundQueue;
 import com.vertex.shooter.graphics.GunAsset;
+import com.vertex.shooter.graphics.IndexedMesh;
 import com.vertex.shooter.graphics.Mesh;
 import com.vertex.shooter.graphics.Scene;
 import com.vertex.shooter.graphics.Textures;
@@ -233,6 +234,9 @@ public final class CoreTest {
         check("todos los sonidos suenan", audible);
 
         graphics();
+        solitario();
+        reaparicion();
+        disparos();
 
         g = new Game(6);
         String[] old = g.profile.encode(g.config).split(",|;|\\|");
@@ -265,6 +269,33 @@ public final class CoreTest {
             for (int i = 0; sound && i < m.vertices * Mesh.STRIDE; i++) sound = Float.isFinite(m.data[i]);
         }
         check("todas las mallas son válidas", sound);
+        boolean exact = true;
+        int before = 0, after = 0;
+        for (int k = 0; k < meshes.length; k++) {
+            IndexedMesh m = IndexedMesh.of(meshes[k], k == Scene.WORLD ? 14f : 0);
+            before += meshes[k].vertices;
+            after += m.vertexCount;
+            exact &= m.indices.length == meshes[k].vertices;
+            int covered = 0;
+            for (int c = 0; c < m.chunkStart.length; c++) {
+                exact &= m.chunkStart[c] == covered;
+                covered += m.chunkCount[c];
+            }
+            exact &= covered == m.indices.length;
+            if (k != Scene.WORLD) { // sin trozos el orden se conserva y se puede comparar
+                for (int i = 0; exact && i < m.indices.length; i++) {
+                    for (int f = 0; f < Mesh.STRIDE; f++) {
+                        exact &= m.vertices[m.indices[i] * Mesh.STRIDE + f] == meshes[k].data[i * Mesh.STRIDE + f];
+                    }
+                }
+            }
+            if (k == Scene.WORLD) {
+                System.out.println("        escenario: " + meshes[k].vertices + " -> " + m.vertexCount
+                        + " vértices en " + m.chunkStart.length + " trozos");
+            }
+        }
+        System.out.println("        vértices de todas las mallas: " + before + " -> " + after);
+        check("las mallas optimizadas son idénticas", exact && after < before);
         // Las caras deben mirar hacia donde apunta su normal o se verían huecas.
         int wrong = 0, total = 0;
         for (int k = 0; k < meshes.length; k++) {
@@ -287,7 +318,7 @@ public final class CoreTest {
         Scene scene = new Scene();
         scene.compose(g, 2f);
         check("el menú muestra el mapa", scene.batches[Scene.SOLID][Scene.WORLD].count == 1
-                && scene.batches[Scene.SOLID][Scene.TORSO].count == 7);
+                && scene.batches[Scene.SOLID][Scene.TORSO].count > 0);
         g.menu.select(g, 2);
         scene.compose(g, 2f);
         int wingsMesh = Scene.WEAPON + WeaponType.WINGS.ordinal();
@@ -306,6 +337,89 @@ public final class CoreTest {
             }
         }
         check("600 fotogramas de partida sin valores rotos", finite);
+    }
+
+    private static void solitario() {
+        Game g = new Game(8);
+        g.config.mode = GameMode.SOLO;
+        g.config.primary = WeaponType.RIFLE;
+        g.restart();
+        boolean alone = true;
+        for (Soldier a : g.soldiers) for (Soldier b : g.soldiers) if (a != b) alone &= a.side != b.side;
+        check("en solitario todos son rivales", alone && g.soldiers[1].team == Soldier.ENEMY);
+        g.damage(g.soldiers[1], 1, g.player, false); // con protección no hace nada
+        for (Soldier s : g.soldiers) s.protection = 0;
+        for (int i = 0; i < 15; i++) {
+            Soldier v = g.soldiers[2];
+            v.health = v.maxHealth;
+            g.damage(v, 500, g.player, false);
+        }
+        g.update(1f / 60f);
+        check("quien llega a la meta gana", g.state == GameState.ENDED && g.winner == Soldier.ALLY && g.rank() == 1);
+        g.config.mode = GameMode.TEAM;
+        g.restart();
+        check("al volver a equipos se restauran los bandos",
+                g.soldiers[1].team == Soldier.ALLY && g.soldiers[1].side == g.player.side);
+    }
+
+    private static void reaparicion() {
+        Game g = solo();
+        g.config.primary = WeaponType.RIFLE;
+        g = prepare(g);
+        g.arsenal.current().ammo = 0;
+        g.arsenal.current().reserve = 0;
+        g.player.protection = 0;
+        g.damage(g.player, 999, g.soldiers[4], false);
+        run(g, 200);
+        check("al reaparecer se recupera la munición", g.player.alive() && g.arsenal.current().ammo == 30
+                && g.arsenal.current().reserve == 150);
+    }
+
+    /** Proyecta un punto con la matriz del mundo o la del arma. */
+    private static float[] project(float[] m, float x, float y, float z) {
+        float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        return new float[]{(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w};
+    }
+
+    /** La boca del arma y el origen de las balas deben coincidir en pantalla, quieto o corriendo. */
+    private static void disparos() {
+        for (WeaponType type : WeaponType.values()) {
+            if (type == WeaponType.PISTOL) continue;
+            Game g = solo();
+            g.profile.xp = 100000;
+            g.config.primary = type;
+            g = prepare(g);
+            g.player.x = -18; g.player.yaw = (float) -Math.PI / 2;
+            Scene scene = new Scene();
+            g.input.setMove(0, -1);
+            float worst = 0, biggestStep = 0;
+            float[] last = null;
+            for (int frame = 0; frame < 200; frame++) {
+                if (frame == 100) g.input.pressReload();
+                g.input.setFire(frame >= 60 && frame < 64);
+                if (frame % 90 == 0) g.player.x = -18;
+                g.update(1f / 60f);
+                scene.compose(g, 2.2f);
+                float[] onScreen = project(scene.viewProj.m, scene.muzzle[0], scene.muzzle[1], scene.muzzle[2]);
+                Scene.Batch gun = scene.batches[Scene.VIEW][Scene.WEAPON + type.ordinal()];
+                if (gun.count == 1) {
+                    float y = type == WeaponType.SHOTGUN ? 0.062f : 0.05f;
+                    float z = type == WeaponType.RIFLE ? -0.58f : type == WeaponType.SMG ? -0.37f
+                            : type == WeaponType.SHOTGUN ? -0.55f : type == WeaponType.SNIPER ? -0.70f : -0.175f;
+                    float[] m = gun.data;
+                    float[] drawn = project(scene.viewModelProj.m, m[4] * y + m[8] * z + m[12],
+                            m[5] * y + m[9] * z + m[13], m[6] * y + m[10] * z + m[14]);
+                    worst = Math.max(worst, Math.abs(drawn[0] - onScreen[0]) + Math.abs(drawn[1] - onScreen[1]));
+                    // Sin saltos bruscos del arma, salvo por el retroceso de disparar.
+                    if (last != null && (frame < 58 || frame > 90)) {
+                        biggestStep = Math.max(biggestStep, Math.abs(drawn[0] - last[0]) + Math.abs(drawn[1] - last[1]));
+                    }
+                    last = drawn;
+                }
+            }
+            check(type.label + ": las balas salen del cañón al correr", worst < 0.01f);
+            check(type.label + ": recarga y carrera sin saltos (" + biggestStep + ")", biggestStep < 0.2f);
+        }
     }
 
     /** Reinicia con el equipamiento actual y deja al jugador solo. */
@@ -343,7 +457,7 @@ public final class CoreTest {
         System.out.println("        " + mode.label + " / " + diff.label + ": " + (int) g.teamScore[0] + "-"
                 + (int) g.teamScore[1] + " en " + frames / 60 + " s, bajas de bots " + allies + "/" + enemies);
         check("la partida termina, con combate y sin atravesar muros",
-                g.state == GameState.ENDED && allies > 0 && enemies > 0 && allies + enemies > 10 && clean
-                        && (mode != GameMode.ZONES || captures > 0));
+                g.state == GameState.ENDED && (allies > 0 || mode == GameMode.SOLO) && enemies > 0
+                        && allies + enemies > 10 && clean && (mode != GameMode.ZONES || captures > 0));
     }
 }

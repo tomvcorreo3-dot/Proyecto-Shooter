@@ -24,6 +24,8 @@ import java.util.Locale;
 /** Vista sobre la superficie 3D: recibe los toques y dibuja con Canvas lo que pide HudRenderer. */
 public final class HudView extends View implements Painter {
     private final HudState s = new HudState();
+    /** La instantánea que se está dibujando (solo la usa el hilo de interfaz). */
+    private final HudState shown = new HudState();
     private final Game game;
     private final GameSurface surface;
     private final HudLayout layout = new HudLayout();
@@ -34,6 +36,7 @@ public final class HudView extends View implements Painter {
     private final Typeface font = Typeface.create("sans-serif-condensed", Typeface.BOLD);
     private final float[] rect = new float[4];
     private Canvas canvas;
+    private final float[] monitorValues = new float[9];
     private float leftInset, topInset, rightInset, bottomInset;
     private float fps, avg, frameMs, cpu, gpu = -1;
     private int renderW, renderH, objects, calls;
@@ -172,19 +175,25 @@ public final class HudView extends View implements Painter {
     @Override
     protected void onDraw(Canvas target) {
         canvas = target;
+        float[] stats = monitorValues;
         synchronized (s) {
-            renderer.draw(this, s);
-            if (s.state == GameState.PLAYING && s.monitor) drawMonitor();
+            shown.set(s);
+            stats[0] = fps; stats[1] = avg; stats[2] = frameMs; stats[3] = cpu; stats[4] = gpu;
+            stats[5] = renderW; stats[6] = renderH; stats[7] = objects; stats[8] = calls;
         }
+        // Se dibuja fuera del candado para no frenar al hilo que renderiza el 3D.
+        renderer.draw(this, shown);
+        if (shown.state == GameState.PLAYING && shown.monitor) drawMonitor(stats);
     }
 
-    private void drawMonitor() {
+    private void drawMonitor(float[] v) {
         float u = layout.unit, x = layout.left + u * 40, y = layout.top + u * 30, step = u * 3.3f;
         String[] lines = {
-                String.format(Locale.ROOT, "FPS %.0f  media %.0f", fps, avg),
-                String.format(Locale.ROOT, "Fotograma %.1f ms · CPU %.1f ms", frameMs, cpu),
-                gpu < 0 ? "GPU: no disponible" : String.format(Locale.ROOT, "GPU %.1f ms", gpu),
-                "Render " + renderW + "x" + renderH + " · instancias " + objects + " · draws " + calls,
+                String.format(Locale.ROOT, "FPS %.0f  media %.0f", v[0], v[1]),
+                String.format(Locale.ROOT, "Fotograma %.1f ms · CPU %.1f ms", v[2], v[3]),
+                v[4] < 0 ? "GPU: no disponible" : String.format(Locale.ROOT, "GPU %.1f ms", v[4]),
+                "Render " + (int) v[5] + "x" + (int) v[6] + " · instancias " + (int) v[7]
+                        + " · draws " + (int) v[8],
         };
         for (int i = 0; i < lines.length; i++) text(lines[i], x, y + step * i, u * 2.6f, LEFT, 0xFFB6FF9C);
     }

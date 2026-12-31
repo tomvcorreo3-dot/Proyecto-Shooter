@@ -23,18 +23,52 @@ public final class HudState {
     public final float[] stats = new float[4];
     public int winner;
     public boolean reloading, aiming, scoped, shotgun, dead, crouched, uavReady, strikeReady,
-            zonesMode, monitor;
+            zonesMode, monitor, soloMode;
+    public int rank, fighters;
+    public String leader = "";
     public final float[] bx = new float[8], bz = new float[8];
     public final boolean[] enemy = new boolean[8];
     public final int[] zoneOwner = new int[3];
     public final float[] zoneProgress = new float[3];
 
+    /** Copia otra instantánea, para dibujar sin retener el candado del hilo de juego. */
+    public void set(HudState o) {
+        state = o.state; page = o.page; title = o.title; subtitle = o.subtitle; weapon = o.weapon;
+        banner = o.banner; leader = o.leader;
+        buttons = o.buttons; health = o.health; maxHealth = o.maxHealth; ammo = o.ammo; reserve = o.reserve;
+        grenades = o.grenades; allyScore = o.allyScore; enemyScore = o.enemyScore; limit = o.limit;
+        seconds = o.seconds; respawn = o.respawn; level = o.level; blips = o.blips; winner = o.winner;
+        rank = o.rank; fighters = o.fighters;
+        hitMarker = o.hitMarker; hurt = o.hurt; xpProgress = o.xpProgress; px = o.px; pz = o.pz; yaw = o.yaw;
+        uavTime = o.uavTime; reload = o.reload;
+        reloading = o.reloading; aiming = o.aiming; scoped = o.scoped; shotgun = o.shotgun; dead = o.dead;
+        crouched = o.crouched; uavReady = o.uavReady; strikeReady = o.strikeReady; zonesMode = o.zonesMode;
+        monitor = o.monitor; soloMode = o.soloMode;
+        System.arraycopy(o.labels, 0, labels, 0, labels.length);
+        System.arraycopy(o.feed, 0, feed, 0, feed.length);
+        System.arraycopy(o.feedTeam, 0, feedTeam, 0, feedTeam.length);
+        System.arraycopy(o.stats, 0, stats, 0, stats.length);
+        System.arraycopy(o.bx, 0, bx, 0, bx.length);
+        System.arraycopy(o.bz, 0, bz, 0, bz.length);
+        System.arraycopy(o.enemy, 0, enemy, 0, enemy.length);
+        System.arraycopy(o.zoneOwner, 0, zoneOwner, 0, zoneOwner.length);
+        System.arraycopy(o.zoneProgress, 0, zoneProgress, 0, zoneProgress.length);
+    }
+
     public void copy(Game g) {
         state = g.state;
         page = g.menu.page;
-        title = g.menu.title(g);
-        subtitle = g.menu.subtitle(g);
-        buttons = g.menu.labels(g, labels);
+        // Durante la partida no hay menú: así no se crean textos en cada fotograma.
+        if (state == GameState.PLAYING) buttons = 0;
+        else {
+            title = g.menu.title(g);
+            subtitle = g.menu.subtitle(g);
+            buttons = g.menu.labels(g, labels);
+        }
+        soloMode = g.mode == GameMode.SOLO;
+        rank = g.rank();
+        fighters = g.soldiers.length;
+        leader = g.leader().name;
         Weapon w = g.arsenal.current();
         weapon = w.type.label;
         ammo = w.ammo;

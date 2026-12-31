@@ -26,7 +26,7 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
     private long lastFrame, lastHud;
     private final SoundEngine audio;
     private final SharedPreferences prefs;
-    private float appliedScale = 1f;
+    private volatile float appliedScale = 1f;
 
     public GameSurface(Context context, Game game, SoundEngine audio, SharedPreferences prefs, Mesh wings) {
         super(context);
@@ -41,6 +41,13 @@ public final class GameSurface extends GLSurfaceView implements GLSurfaceView.Re
     }
 
     public void attach(HudView hud) { this.hud = hud; }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        // Al ocultarse las barras cambia el tamaño: la resolución reducida se recalcula.
+        appliedScale = -1;
+    }
 
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {

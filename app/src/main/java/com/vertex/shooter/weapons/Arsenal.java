@@ -17,6 +17,13 @@ public final class Arsenal {
 
     public Weapon current() { return weapons[index]; }
 
+    /** Al reaparecer: cargadores y reserva llenos, con el arma principal en la mano. */
+    public void refill() {
+        for (Weapon w : weapons) w.reset();
+        index = 0;
+        triggerHeld = false;
+    }
+
     public void swap() {
         current().cancelReload();
         index = (index + 1) % weapons.length;

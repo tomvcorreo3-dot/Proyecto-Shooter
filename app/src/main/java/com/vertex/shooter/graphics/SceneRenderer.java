@@ -6,17 +6,24 @@ import com.vertex.shooter.systems.Game;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
 
 /** Sube mallas y texturas a la GPU y dibuja lo que describe {@link Scene}. */
 public final class SceneRenderer {
     private static final int SHADOW_SIZE = 2048;
+    /** Lado de los trozos del escenario, en metros. */
+    private static final float WORLD_CELL = 14f;
 
     private final Mesh wings;
     private final Scene scene = new Scene();
     private Mesh[] meshes;
     private byte[][] texturePixels;
+    private IndexedMesh[] indexed;
     private final int[] vao = new int[Scene.MESHES], instanceVbo = new int[Scene.MESHES],
-            vertexCount = new int[Scene.MESHES];
+            indexType = new int[Scene.MESHES];
+    /** La primera pasada de sombras dibuja el escenario entero. */
+    private boolean culling;
     private int program, skyProgram, depthProgram, textures, shadowMap, skyVao;
     private FloatBuffer scratch = direct(Scene.INSTANCE * 64);
     private int width = 1, height = 1;
@@ -33,10 +40,31 @@ public final class SceneRenderer {
     /** Se llama cada vez que Android crea un contexto OpenGL nuevo. */
     public void create(Game game) {
         if (meshes == null) {
+            // Las texturas se generan en paralelo para que el juego arranque antes.
+            byte[][] pixels = new byte[Textures.COUNT][];
+            Thread[] workers = new Thread[Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1))];
+            for (int w = 0; w < workers.length; w++) {
+                int first = w, step = workers.length;
+                workers[w] = new Thread(() -> {
+                    for (int i = first; i < Textures.COUNT; i += step) pixels[i] = Textures.make(i);
+                });
+                workers[w].start();
+            }
             meshes = Scene.buildMeshes(game.arena, wings);
-            texturePixels = new byte[Textures.COUNT][];
-            for (int i = 0; i < Textures.COUNT; i++) texturePixels[i] = Textures.make(i);
+            indexed = new IndexedMesh[Scene.MESHES];
+            for (int i = 0; i < Scene.MESHES; i++) {
+                indexed[i] = IndexedMesh.of(meshes[i], i == Scene.WORLD ? WORLD_CELL : 0);
+            }
+            for (Thread worker : workers) {
+                try {
+                    worker.join();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            texturePixels = pixels;
         }
+        culling = false;
         program = link(Shaders.VERTEX, Shaders.FRAGMENT);
         skyProgram = link(Shaders.SKY_VERTEX, Shaders.SKY_FRAGMENT);
         depthProgram = link(Shaders.DEPTH_VERTEX, Shaders.DEPTH_FRAGMENT);
@@ -76,17 +104,16 @@ public final class SceneRenderer {
     }
 
     private void uploadMeshes() {
-        int[] ids = new int[2];
+        int[] ids = new int[3];
         for (int i = 0; i < Scene.MESHES; i++) {
-            Mesh mesh = meshes[i];
-            vertexCount[i] = mesh.vertices;
+            IndexedMesh mesh = indexed[i];
             GLES30.glGenVertexArrays(1, ids, 0);
             vao[i] = ids[0];
             GLES30.glBindVertexArray(vao[i]);
-            GLES30.glGenBuffers(2, ids, 0);
-            int floats = mesh.vertices * Mesh.STRIDE;
+            GLES30.glGenBuffers(3, ids, 0);
+            int floats = mesh.vertexCount * Mesh.STRIDE;
             FloatBuffer data = direct(floats);
-            data.put(mesh.data, 0, floats).position(0);
+            data.put(mesh.vertices, 0, floats).position(0);
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, ids[0]);
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, floats * 4, data, GLES30.GL_STATIC_DRAW);
             int stride = Mesh.STRIDE * 4;
@@ -95,6 +122,7 @@ public final class SceneRenderer {
             attribute(2, 2, stride, 24, 0);
             attribute(3, 3, stride, 32, 0);
             attribute(4, 3, stride, 44, 0);
+            uploadIndices(i, mesh, ids[2]);
             instanceVbo[i] = ids[1];
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo[i]);
             int instance = Scene.INSTANCE * 4;
@@ -102,6 +130,23 @@ public final class SceneRenderer {
             attribute(9, 4, instance, 64, 1);
         }
         GLES30.glBindVertexArray(0);
+    }
+
+    /** Índices de 16 bits cuando caben, que ocupan la mitad. */
+    private void uploadIndices(int i, IndexedMesh mesh, int buffer) {
+        int count = mesh.indices.length;
+        boolean small = mesh.vertexCount <= 0xFFFF;
+        indexType[i] = small ? GLES30.GL_UNSIGNED_SHORT : GLES30.GL_UNSIGNED_INT;
+        ByteBuffer bytes = ByteBuffer.allocateDirect(count * (small ? 2 : 4)).order(ByteOrder.nativeOrder());
+        if (small) {
+            ShortBuffer view = bytes.asShortBuffer();
+            for (int index : mesh.indices) view.put((short) index);
+        } else {
+            IntBuffer view = bytes.asIntBuffer();
+            view.put(mesh.indices);
+        }
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, buffer);
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, bytes.capacity(), bytes, GLES30.GL_STATIC_DRAW);
     }
 
     private static void attribute(int index, int size, int stride, int offset, int divisor) {
@@ -183,18 +228,7 @@ public final class SceneRenderer {
         GLES30.glDepthMask(true);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
 
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
         GLES30.glDisable(GLES30.GL_BLEND);
-        GLES30.glDisable(GLES30.GL_CULL_FACE);
-        GLES30.glUseProgram(skyProgram);
-        GLES30.glUniform3fv(uSkyRight, 1, scene.right, 0);
-        GLES30.glUniform3fv(uSkyUp, 1, scene.up, 0);
-        GLES30.glUniform3fv(uSkyForward, 1, scene.forward, 0);
-        GLES30.glUniform3fv(uSkySun, 1, Shaders.SUN, 0);
-        GLES30.glUniform1f(uSkyTime, game.clock);
-        GLES30.glBindVertexArray(skyVao);
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
-
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
         GLES30.glEnable(GLES30.GL_CULL_FACE);
         GLES30.glUseProgram(program);
@@ -213,7 +247,10 @@ public final class SceneRenderer {
         GLES30.glUniform3fv(uFlashPos, 1, scene.flashPos, 0);
         GLES30.glUniform3fv(uFlashColor, 1, scene.flashColor, 0);
 
+        culling = true;
         pass(Scene.SOLID, 0);
+        sky(game);
+        GLES30.glUseProgram(program);
         transparent(Scene.ALPHA, Scene.GLOW);
 
         // Arma: espacio de cámara, con la profundidad limpia para que no atraviese muros.
@@ -230,6 +267,23 @@ public final class SceneRenderer {
         pass(Scene.VIEW, 0);
         transparent(-1, Scene.VIEW_GLOW);
         GLES30.glBindVertexArray(0);
+    }
+
+    /** Se pinta después de lo sólido: así solo se calcula en los píxeles donde de verdad se ve. */
+    private void sky(Game game) {
+        GLES30.glDisable(GLES30.GL_CULL_FACE);
+        GLES30.glDepthMask(false);
+        GLES30.glUseProgram(skyProgram);
+        GLES30.glUniform3fv(uSkyRight, 1, scene.right, 0);
+        GLES30.glUniform3fv(uSkyUp, 1, scene.up, 0);
+        GLES30.glUniform3fv(uSkyForward, 1, scene.forward, 0);
+        GLES30.glUniform3fv(uSkySun, 1, Shaders.SUN, 0);
+        GLES30.glUniform1f(uSkyTime, game.clock);
+        GLES30.glBindVertexArray(skyVao);
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
+        drawCalls++;
+        GLES30.glDepthMask(true);
+        GLES30.glEnable(GLES30.GL_CULL_FACE);
     }
 
     private void transparent(int alpha, int glow) {
@@ -259,9 +313,31 @@ public final class SceneRenderer {
         GLES30.glBindVertexArray(vao[mesh]);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo[mesh]);
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, floats * 4, scratch, GLES30.GL_STREAM_DRAW);
-        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, vertexCount[mesh], batch.count);
-        drawCalls++;
+        IndexedMesh m = indexed[mesh];
+        if (mesh != Scene.WORLD || !culling) {
+            elements(mesh, 0, m.indices.length, batch.count);
+        } else {
+            // Solo los trozos del escenario que ve la cámara; los seguidos se dibujan de una vez.
+            int from = 0, length = 0;
+            for (int c = 0; c < m.chunkStart.length; c++) {
+                float[] b = m.bounds;
+                if (scene.frustum.sphereVisible(b[c * 4], b[c * 4 + 1], b[c * 4 + 2], b[c * 4 + 3])) {
+                    if (length == 0) from = m.chunkStart[c];
+                    length += m.chunkCount[c];
+                } else if (length > 0) {
+                    elements(mesh, from, length, batch.count);
+                    length = 0;
+                }
+            }
+            if (length > 0) elements(mesh, from, length, batch.count);
+        }
         visibleObjects += batch.count;
+    }
+
+    private void elements(int mesh, int first, int count, int instances) {
+        int size = indexType[mesh] == GLES30.GL_UNSIGNED_SHORT ? 2 : 4;
+        GLES30.glDrawElementsInstanced(GLES30.GL_TRIANGLES, count, indexType[mesh], first * size, instances);
+        drawCalls++;
     }
 
     private static FloatBuffer direct(int floats) {
