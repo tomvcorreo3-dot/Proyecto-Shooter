@@ -1,0 +1,50 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 169705 Realtime: 169705
+
+** MEMINFO in pid 2413 [com.vertex.shooter] **
+                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    22719    22660        0        0    25948    31804    26905     1341
+  Dalvik Heap    31500    31328        0        0    39372    49829    25269    24560
+ Dalvik Other      998      628        0        0     2100                           
+        Stack      788      788        0        0      796                           
+       Ashmem     1212      916        0        0     2628                           
+    Other dev       18        0       16        0      268                           
+     .so mmap     3841      304        8        0    44348                           
+    .jar mmap     1383        0        0        0    27368                           
+    .apk mmap       87        0        0        0     1188                           
+    .ttf mmap      395        0      200        0      832                           
+    .dex mmap      172        4      156        0      912                           
+    .oat mmap      602        0        0        0    12912                           
+    .art mmap     1006      416        0        0    27056                           
+   Other mmap       14        8        0        0      768                           
+      Unknown      474      468        0        0     1048                           
+        TOTAL    65209    57520      380        0   187544    81633    52174    25901
+ 
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:    31744                          66428
+         Native Heap:    22660                          25948
+                Code:      672                          88288
+               Stack:      788                            796
+            Graphics:        0                              0
+       Private Other:     2036
+              System:     7309
+             Unknown:                                    6084
+ 
+           TOTAL PSS:    65209            TOTAL RSS:   187544      TOTAL SWAP (KB):        0
+ 
+ Objects
+               Views:        8         ViewRootImpl:        1
+         AppContexts:        5           Activities:        1
+              Assets:        4        AssetManagers:        0
+       Local Binders:       13        Proxy Binders:       37
+       Parcel memory:        7         Parcel count:       28
+    Death Recipients:        0             WebViews:        0
+ 
+ SQL
+         MEMORY_USED:        0
+  PAGECACHE_OVERFLOW:        0          MALLOC_SIZE:        0
+ 

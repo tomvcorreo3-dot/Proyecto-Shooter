@@ -1,0 +1,16 @@
+Starting: Intent { cmp=com.vertex.shooter/.engine.GameActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.vertex.shooter/.engine.GameActivity
+TotalTime: 2384
+WaitTime: 2502
+Complete
+pantalla 1280x720
+Starting: Intent { cmp=com.vertex.shooter/.engine.GameActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.vertex.shooter/.engine.GameActivity
+TotalTime: 1758
+WaitTime: 1764
+Complete
+OK: sin cierres ni bloqueos
