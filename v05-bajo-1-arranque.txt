@@ -1,0 +1,7 @@
+Starting: Intent { cmp=com.vertex.shooter/.engine.GameActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.vertex.shooter/.engine.GameActivity
+TotalTime: 1939
+WaitTime: 1945
+Complete
