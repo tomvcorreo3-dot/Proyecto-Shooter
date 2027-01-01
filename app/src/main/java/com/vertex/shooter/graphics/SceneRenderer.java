@@ -25,7 +25,7 @@ public final class SceneRenderer {
     /** La primera pasada de sombras dibuja el escenario entero. */
     private boolean culling;
     private int program, skyProgram, depthProgram, textures, shadowMap, skyVao;
-    private int groundMap, dynamicMap, dynamicFbo, dynamicSize, uDynamicViewProj, uDynamic, uRim, uInvSize,
+    private int groundMap, dynamicMap, dynamicFbo, dynamicSize, uDynamicViewProj, uDynamic, uRim, uInvSize, uFx,
             uDepthViewProj;
     private byte[] groundPixels;
     private FloatBuffer scratch = direct(Scene.INSTANCE * 64);
@@ -97,6 +97,7 @@ public final class SceneRenderer {
         uDynamic = location(program, "uDynamic");
         uRim = location(program, "uRim");
         uInvSize = location(program, "uInvSize");
+        uFx = location(program, "uFx");
         uDepthViewProj = location(depthProgram, "uViewProj");
 
         uploadMeshes();
@@ -285,6 +286,7 @@ public final class SceneRenderer {
     }
 
     private boolean dynamicOk;
+    private float rim;
 
     /** Sombras de los combatientes y de lo que cae: se recalculan en cada fotograma. */
     private boolean dynamicShadows(QualityProfile q) {
@@ -335,6 +337,8 @@ public final class SceneRenderer {
         GLES30.glUniformMatrix4fv(uDynamicViewProj, 1, false, scene.dynamicLight.m, 0);
         GLES30.glUniform1f(uDynamic, dynamic ? 1 : 0);
         GLES30.glUniform2f(uInvSize, 1f / width, 1f / height);
+        GLES30.glUniform1f(uFx, q.ordinal()); // los efectos por píxel más caros, solo si el ajuste lo permite
+        rim = q == QualityProfile.LOW ? 0f : 0.34f;
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, scene.viewProj.m, 0);
         GLES30.glUniformMatrix4fv(uLight, 1, false, light.m, 0);
         GLES30.glUniform1f(uUseShadow, shadows && q.shadows ? 1 : 0);
@@ -403,7 +407,7 @@ public final class SceneRenderer {
         GLES30.glUniform1i(uMode, mode);
         for (int i = 0; i < Scene.MESHES; i++) {
             // Contraluz suave en los combatientes para que destaquen del fondo.
-            GLES30.glUniform1f(uRim, pass == Scene.SOLID && i >= Scene.HEAD && i <= Scene.FOREARM ? 0.34f : 0f);
+            GLES30.glUniform1f(uRim, pass == Scene.SOLID && i >= Scene.HEAD && i <= Scene.FOREARM ? rim : 0f);
             draw(i, scene.batches[pass][i]);
         }
     }
