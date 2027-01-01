@@ -18,7 +18,9 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: |
-          bash .github/variantes.sh
+          sed -i 's/MIN = 0.7f/MIN = 1f/' app/src/main/java/com/vertex/shooter/optimization/ResolutionScaler.java
+          gradle -q :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk fin.apk
           curl -sfL -o v05.apk https://github.com/${GITHUB_REPOSITORY}/releases/download/v0.5-build9/vertice.apk
       - name: Habilitar KVM
         run: |

@@ -67,6 +67,7 @@ public final class Shaders {
             "uniform sampler2DShadow uDynamicMap;\n" +
             "uniform float uDynamic;\n" +
             "uniform float uRim;\n" +
+            "uniform float uFx;\n" +          // 0 bajo, 1 equilibrado, 2 alto
             "uniform vec2 uInvSize;\n" +
             "in vec4 vDynamic;\n" +
             "out vec4 fragColor;\n" +
@@ -80,16 +81,15 @@ public final class Shaders {
             "  s += texture(uShadowMap, vec3(p.xy + vec2(t, t), p.z - 0.0012));\n" +
             "  return s * 0.25;\n" +
             "}\n" +
-            "float moving() {\n" +
+            "float moving() {\n" +             // una sola muestra: el filtrado por hardware ya suaviza el borde
             "  vec3 p = vDynamic.xyz / vDynamic.w * 0.5 + 0.5;\n" +
             "  if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;\n" +
-            "  float t = 0.0007, z = p.z - 0.0016;\n" +
-            "  return 0.25 * (texture(uDynamicMap, vec3(p.xy + vec2(-t, -t), z)) + texture(uDynamicMap, vec3(p.xy + vec2(t, -t), z))\n" +
-            "      + texture(uDynamicMap, vec3(p.xy + vec2(-t, t), z)) + texture(uDynamicMap, vec3(p.xy + vec2(t, t), z)));\n" +
+            "  return texture(uDynamicMap, vec3(p.xy, p.z - 0.0016));\n" +
             "}\n" +
             "vec3 grade(vec3 c) {\n" +            // saturación, contraste y viñeta
             "  c = clamp(mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.13), 0.0, 1.0);\n" +
             "  c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);\n" +
+            "  if (uFx < 1.5) return c;\n" +
             "  vec2 q = gl_FragCoord.xy * uInvSize - 0.5;\n" +
             "  return c * (1.0 - dot(q, q) * 0.26);\n" +
             "}\n" +
@@ -100,7 +100,7 @@ public final class Shaders {
             "  vec3 base = texture(uTextures, vec3(vUv, vLayer)).rgb * vColor;\n" +
             "  float ndl = max(dot(n, uSun), 0.0);\n" +
             "  float lit = uUseShadow > 0.5 && ndl > 0.0 ? shadow() : 1.0;\n" +
-            "  if (uDynamic > 0.5 && ndl > 0.0) lit = min(lit, moving());\n" +
+            "  if (uDynamic > 0.5 && ndl > 0.0 && lit > 0.0) lit = min(lit, moving());\n" +
             "  vec3 ambient = mix(vec3(0.40, 0.34, 0.29), vec3(0.54, 0.62, 0.78), n.y * 0.5 + 0.5);\n" +
             "  vec3 color = base * (ambient + vec3(1.0, 0.89, 0.70) * ndl * lit * 0.88);\n" +
             "  vec3 toEye = uEye - vWorld;\n" +
@@ -111,7 +111,7 @@ public final class Shaders {
             "  }\n" +
             "  if (uOcclusion > 0.5) {\n" +
             "    if (n.y < 0.5) color *= mix(0.78, 1.0, smoothstep(0.0, 0.9, vWorld.y));\n" +
-            "    if (vWorld.y < 1.4 && abs(vWorld.x) < 21.0 && abs(vWorld.z) < 21.0)\n" +
+            "    if (uFx > 0.5 && vWorld.y < 1.4 && abs(vWorld.x) < 21.0 && abs(vWorld.z) < 21.0)\n" +
             "      color *= mix(texture(uGround, vWorld.xz / 42.0 + 0.5).r, 1.0, smoothstep(0.05, 1.3, vWorld.y));\n" +
             "  }\n" +
             "  if (uRim > 0.0) color += vec3(0.55, 0.66, 0.88) * pow(1.0 - max(dot(n, toEye / max(dist, 0.001)), 0.0), 3.0) * uRim;\n" +
@@ -122,7 +122,7 @@ public final class Shaders {
             "  color = mix(color, vec3(1.0, 0.95, 0.92), vExtra);\n" +
             "  float fog = uFog * clamp((dist - 24.0) / 90.0, 0.0, 0.7);\n" +
             "  color = mix(color, vec3(0.75, 0.80, 0.86), fog);\n" +
-            "  fragColor = vec4(grade(color), 1.0);\n" +
+            "  fragColor = vec4(uFx > 0.5 ? grade(color) : color, 1.0);\n" +
             "}\n";
 
     public static final String SKY_VERTEX =
